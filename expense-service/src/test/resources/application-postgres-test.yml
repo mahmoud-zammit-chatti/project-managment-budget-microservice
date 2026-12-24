@@ -1,0 +1,10 @@
+spring:
+  datasource:
+    url: ${DB_TEST_URL:jdbc:postgresql://localhost:5432/expense_service_test}
+    username: ${DB_TEST_USERNAME:postgres}
+    password: ${DB_TEST_PASSWORD}
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
