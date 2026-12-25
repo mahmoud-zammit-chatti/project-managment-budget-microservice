@@ -165,12 +165,13 @@ class AllocationLifecycleTests {
         UUID aggregateId = UUID.randomUUID();
         OutboxEvent first = pendingEvent(aggregateId, "decision.outbox.ordering-test.first.v1");
         OutboxEvent second = pendingEvent(aggregateId, "decision.outbox.ordering-test.second.v1");
+        second.setAggregateId(UUID.randomUUID());
         outboxEventRepository.saveAndFlush(first);
         outboxEventRepository.saveAndFlush(second);
         entityManager.clear();
 
         List<OutboxEvent> ordered = outboxEventRepository.lockUnpublishedByEventTypes(
-                List.of(first.getEventType(), second.getEventType()), PageRequest.of(0, 10));
+                List.of(first.getEventType(), second.getEventType()), Instant.now(), PageRequest.of(0, 10));
 
         assertEquals(List.of(first.getId(), second.getId()), ordered.stream().map(OutboxEvent::getId).toList());
         assertTrue(ordered.get(0).getOutboxSequence() < ordered.get(1).getOutboxSequence());

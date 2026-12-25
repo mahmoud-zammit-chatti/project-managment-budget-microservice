@@ -153,10 +153,11 @@ class ExpenseSubmissionIntakeTests {
         ExpenseSubmissionEvent event = submission(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), new BigDecimal("15.00"));
         intakeService.handle(event);
 
-        List<OutboxEvent> auditEvents = outboxEventRepository.lockUnpublished(org.springframework.data.domain.PageRequest.of(0, 100));
+        List<OutboxEvent> auditEvents = outboxEventRepository.lockUnpublished(
+                Instant.now(), org.springframework.data.domain.PageRequest.of(0, 100));
         assertTrue(auditEvents.stream().allMatch(outbox -> "audit.entity-action.v1".equals(outbox.getEventType())));
         assertTrue(outboxEventRepository.lockUnpublishedByEventTypes(
-                List.of("expense.request.rejected.v1"), org.springframework.data.domain.PageRequest.of(0, 100)
+                List.of("expense.request.rejected.v1"), Instant.now(), org.springframework.data.domain.PageRequest.of(0, 100)
         ).stream().allMatch(outbox -> "expense.request.rejected.v1".equals(outbox.getEventType())));
     }
 

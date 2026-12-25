@@ -78,10 +78,53 @@ Decision Service’s outbound AI boundary is gRPC, defined in `src/main/proto/ai
 
 Expense Service sends allocation lifecycle inputs to `expense.allocation-events.v1`, keyed by the original expense `requestId`. Version-1 spending updates use event type `expense.allocation.spending-updated.v1` and fields `eventId`, `eventType`, `eventVersion`, `requestId`, `allocationId`, `employeeId`, `amountSpent`, `correlationId`, and `occurredAt`. Each update is the employee's latest total, so a correction may lower it; it must remain between zero and the approved allocation and follow the budget currency precision. A distinct event ID with an unchanged amount is acknowledged without an audit change; duplicate event IDs are ignored.
 
-Final amount submissions use event type `expense.allocation.final-amount.submitted.v1` and fields `eventId`, `eventType`, `eventVersion`, original `requestId`, a fresh unique `submissionId`, `allocationId`, `employeeId`, `finalAmount`, `correlationId`, and `occurredAt`. Use a new `submissionId` for a corrected submission after rejection. A final amount may be submitted before or after expiry, must be between zero and the approved amount, and only one may await manager review per allocation. During the pending review the existing amount and reservation remain; a manager must approve before any unspent balance is released.
+Final amount submissions use event type `expense.allocation.final-amount-submitted.v1` and fields `eventId`, `eventType`, `eventVersion`, original `requestId`, a fresh unique `submissionId`, `allocationId`, `employeeId`, `finalAmount`, `correlationId`, and `occurredAt`. Use a new `submissionId` for a corrected submission after rejection. A final amount may be submitted before or after expiry, must be between zero and the approved amount, and only one may await manager review per allocation. During the pending review the existing amount and reservation remain; a manager must approve before any unspent balance is released.
 
-The deadline worker polls every `ALLOCATION_DEADLINE_POLL_INTERVAL_MS` (default 30 seconds). At expiry, an allocation with no final amount pending becomes `AWAITING_FINAL_AMOUNT`; Decision Service writes an `expense.allocation.expired.v1` prompt event and an `ALLOCATION_EXPIRED` audit event atomically. If final amount review is already pending, it becomes `EXPIRED` without sending a redundant prompt. An unsubmitted final amount leaves the full approved amount reserved. Configure `EXPENSE_ALLOCATION_TOPIC`, `EXPENSE_ALLOCATION_DLT_TOPIC`, `EXPENSE_ALLOCATION_CONSUMER_GROUP`, `EXPENSE_ALLOCATION_CONSUMER_ENABLED`, and `ALLOCATION_DEADLINE_ENABLED` for local tests. Allocation-event processing retries three times with increasing delays before forwarding technical failures to `expense.allocation-events.v1.dlq`.
+The deadline worker polls every `ALLOCATION_DEADLINE_POLL_INTERVAL_MS` (default 30 seconds). At expiry, an allocation with no final amount pending becomes `AWAITING_FINAL_AMOUNT`; Decision Service writes an `expense.allocation.expired.v1` prompt event and an `ALLOCATION_EXPIRED` audit event atomically. A final amount already awaiting manager approval suppresses a redundant prompt. An unsubmitted final amount leaves the full approved amount reserved. While additional funding is pending, the allocation remains `AWAITING_MANAGER_REVIEW`, but expiry still emits one prompt unless a final amount is already awaiting review; `expiry_notified_at` prevents duplicate prompts. Configure `EXPENSE_ALLOCATION_TOPIC`, `EXPENSE_ALLOCATION_DLT_TOPIC`, `EXPENSE_ALLOCATION_CONSUMER_GROUP`, `EXPENSE_ALLOCATION_CONSUMER_ENABLED`, and `ALLOCATION_DEADLINE_ENABLED` for local tests. Allocation-event processing retries three times with increasing delays before forwarding technical failures to `expense.allocation-events.v1.dlq`.
 
 Managers list final-amount reviews at `GET /api/v1/reviews/final-spending` and fetch one at `GET /api/v1/reviews/final-spending/{reviewId}`. Approve with `POST /api/v1/reviews/{reviewId}/approve-final-spending`; reject with `POST /api/v1/reviews/{reviewId}/reject-final-spending` and JSON `{"reason":"<required explanation>"}`. Assigned project managers/admins may decide, but cannot approve their own allocation. Approval before the deadline sets `CLOSED`; approval at/after the deadline keeps `EXPIRED` and records completion. In either case, final spending remains consumed and only the residual is returned to the category. A rejected final amount requires a reason and returns the allocation to `ACTIVE` before expiry or `AWAITING_FINAL_AMOUNT` after expiry so the employee can submit a corrected amount.
 
-Expiry prompts, rejected spending-update outcomes, and final-amount approval/rejection outcomes are written to the same transactional outbox and published to `expense.decisions.v1`, keyed by original `requestId`. Their event types are `expense.allocation.expired.v1`, `expense.allocation.spending-update.rejected.v1`, `expense.allocation.final-amount.approved.v1`, and `expense.allocation.final-amount.rejected.v1`; lifecycle payloads carry `allocationId`, `employeeId`, `projectId`, approved/current/final/released amounts where applicable, status, deadline, correlation ID, and occurrence time. Allocation spending changes and every lifecycle transition also enqueue Audit Service events on `audit.events.v1`, keyed by allocation ID. A database-generated outbox sequence preserves publication order across the different Expense event types; later events for a request wait if an earlier event fails to publish.
+Expiry prompts, rejected spending-update outcomes, and final-amount approval/rejection outcomes are written to the same transactional outbox and published to `expense.decisions.v1`, keyed by original `requestId`. Their event types are `expense.allocation.expired.v1`, `expense.allocation.spending-update.rejected.v1`, `expense.allocation.final-amount.approved.v1`, and `expense.allocation.final-amount.rejected.v1`; lifecycle payloads carry `allocationId`, `employeeId`, `projectId`, approved/current/final/released amounts where applicable, status, deadline, correlation ID, and occurrence time. Allocation spending changes and every lifecycle transition also enqueue Audit Service events on `audit.events.v1`, keyed by allocation ID. A database-generated outbox sequence preserves publication order across event types for each aggregate; later events wait while an earlier event for that aggregate is pending.
+
+### Additional funding
+
+Expense Service submits an increase to `expense.allocation-events.v1`, keyed by the original allocation `requestId`, with event type `expense.allocation.additional-funding-requested.v1`. The version-1 JSON fields are `eventId`, `eventType`, `eventVersion`, `requestId`, unique `fundingRequestId`, `allocationId`, `employeeId`, positive `additionalAmount`, `correlationId`, and `occurredAt`. The request must have been submitted before the allocation deadline; an event delivered after expiry is accepted only when its `occurredAt` precedes that deadline. Inbox event IDs and processed funding request IDs are both deduplicated, and only one increase may be pending per allocation.
+
+Managers list reviews at `GET /api/v1/reviews/additional-funding`, fetch one at `GET /api/v1/reviews/additional-funding/{reviewId}`, and decide through `POST /api/v1/reviews/additional-funding/{reviewId}/approve` or `/reject`. Approval JSON is `{"deadline":"<new future ISO-8601 timestamp>"}`; the manager chooses a new deadline later than both now and the current deadline. Approval is all-or-nothing and succeeds only if the category has enough capacity. It increases the existing allocation amount and returns it to `ACTIVE`. If a final amount had already been submitted, that temporary final review is removed; the approval outcome includes its `invalidatedFinalSubmissionId`, and the employee must submit a fresh final amount after the extended deadline. A final amount cannot be approved while an increase remains undecided. Rejection JSON is `{"reason":"<required explanation>"}`; the allocation resumes its pre-deadline flow or, after expiry, its final-amount flow.
+
+Approval and rejection outcomes use `expense.allocation.additional-funding.approved.v1` and `expense.allocation.additional-funding.rejected.v1`, respectively, and are published to `expense.decisions.v1` using the original `requestId` as Kafka key. Their payload carries the funding request and allocation IDs, employee/project IDs, increase amount, resulting approved amount, status, deadline, outcome/reason, correlation ID, and occurrence time. Audit records for submission, decision, capacity/lifecycle changes, and invalidated final reviews are enqueued transactionally to `audit.events.v1`, keyed by the affected entity ID.
+
+### Reliability and manual recovery
+
+Both outbox publishers keep failed records in PostgreSQL and retry indefinitely rather than dropping audit or Expense outcomes. Retry delay starts at 1 second, doubles after each failure, and is capped at 60 seconds; override with `AUDIT_OUTBOX_RETRY_INITIAL_DELAY_MS`, `AUDIT_OUTBOX_RETRY_MAX_DELAY_MS`, `EXPENSE_OUTBOX_RETRY_INITIAL_DELAY_MS`, and `EXPENSE_OUTBOX_RETRY_MAX_DELAY_MS`. Each record retains `attempts`, `last_attempt_at`, `next_attempt_at`, and `last_error`. A failed predecessor blocks later records for its aggregate, while independent aggregates continue publishing. A broker acknowledgement timeout can result in a duplicate delivery, so downstream consumers should deduplicate using the event ID.
+
+Inbound technical failures are sent to the configured dead-letter topic after the initial attempt plus three retries. Inspect a dead-letter topic using Kafka UI or, from the project root:
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \\
+  --bootstrap-server kafka:9092 \\
+  --topic expense.request.submitted.v1.dlq \\
+  --from-beginning --property print.key=true --property print.headers=true
+```
+
+The allocation-event DLT is `expense.allocation-events.v1.dlq`. After fixing the cause, manually replay the original key and JSON value to the corresponding source topic (do not publish the DLT wrapper or exception headers):
+
+```bash
+docker compose exec -it kafka /opt/kafka/bin/kafka-console-producer.sh \\
+  --bootstrap-server kafka:9092 \\
+  --topic expense.request.submitted.v1 \\
+  --property parse.key=true --property key.separator=:
+```
+
+At the producer prompt, enter one line in the form `<original-request-uuid>:<original-json-payload>`. For allocation events, use topic `expense.allocation-events.v1`; keep the same request ID key. Preserve the event ID when replaying an unchanged event: the inbox makes a previously committed event a no-op, while an event whose transaction rolled back can be processed again. Verify the resulting review/outbox state before replaying another copy. Pending outbox rows can be monitored from PostgreSQL with:
+
+```sql
+SELECT event_type, COUNT(*) AS pending, MAX(attempts) AS max_attempts,
+       MIN(created_at) AS oldest_created_at
+FROM outbox_events
+WHERE published_at IS NULL
+GROUP BY event_type
+ORDER BY oldest_created_at;
+```
+
+This module still uses the local test identity headers documented above; replacing them with gateway-issued identity claims requires the gateway/token contract and remains an integration task.

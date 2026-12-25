@@ -32,6 +32,10 @@ public class Allocation {
     private Instant deadline;
     @Column(name = "completed_at")
     private Instant completedAt;
+    @Column(name = "expiry_notified_at")
+    private Instant expiryNotifiedAt;
+    @Column(name = "final_submission_not_before")
+    private Instant finalSubmissionNotBefore;
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private AllocationStatus status;

@@ -37,8 +37,8 @@ class ExpenseDecisionOutboxDispatcherTests {
         OutboxEventRepository repository = mock(OutboxEventRepository.class);
         KafkaTemplate<String, String> kafkaTemplate = mock(KafkaTemplate.class);
         ExpenseDecisionOutboxDispatcher dispatcher = new ExpenseDecisionOutboxDispatcher(
-                repository, kafkaTemplate, "expense.decisions.v1", 10, 1000);
-        when(repository.lockUnpublishedByEventTypes(any(), eq(PageRequest.of(0, 10))))
+                repository, kafkaTemplate, "expense.decisions.v1", 10, 1000, 1000, 4000);
+        when(repository.lockUnpublishedByEventTypes(any(), any(Instant.class), eq(PageRequest.of(0, 10))))
                 .thenReturn(List.of(failed, blocked, otherRequest));
         when(kafkaTemplate.send(any(ProducerRecord.class))).thenAnswer(invocation -> {
             ProducerRecord<String, String> record = invocation.getArgument(0);
@@ -55,6 +55,7 @@ class ExpenseDecisionOutboxDispatcherTests {
         verify(kafkaTemplate, times(2)).send(any(ProducerRecord.class));
         assertEquals(1, failed.getAttempts());
         assertNull(failed.getPublishedAt());
+        assertEquals(failed.getLastAttemptAt().plusSeconds(1), failed.getNextAttemptAt());
         assertEquals(0, blocked.getAttempts());
         assertNull(blocked.getPublishedAt());
         assertEquals(1, otherRequest.getAttempts());

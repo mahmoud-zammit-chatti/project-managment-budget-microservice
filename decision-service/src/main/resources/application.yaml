@@ -27,6 +27,8 @@ decision-service:
       poll-interval-ms: ${AUDIT_KAFKA_POLL_INTERVAL_MS:1000}
       batch-size: ${AUDIT_KAFKA_BATCH_SIZE:20}
       publish-timeout-ms: ${AUDIT_KAFKA_PUBLISH_TIMEOUT_MS:5000}
+      retry-initial-delay-ms: ${AUDIT_OUTBOX_RETRY_INITIAL_DELAY_MS:1000}
+      retry-max-delay-ms: ${AUDIT_OUTBOX_RETRY_MAX_DELAY_MS:60000}
   expense:
     kafka:
       submission-topic: ${EXPENSE_SUBMISSION_TOPIC:expense.request.submitted.v1}
@@ -42,6 +44,8 @@ decision-service:
       poll-interval-ms: ${EXPENSE_OUTBOX_POLL_INTERVAL_MS:1000}
       batch-size: ${EXPENSE_OUTBOX_BATCH_SIZE:20}
       publish-timeout-ms: ${EXPENSE_OUTBOX_PUBLISH_TIMEOUT_MS:5000}
+      retry-initial-delay-ms: ${EXPENSE_OUTBOX_RETRY_INITIAL_DELAY_MS:1000}
+      retry-max-delay-ms: ${EXPENSE_OUTBOX_RETRY_MAX_DELAY_MS:60000}
   allocation:
     deadline:
       enabled: ${ALLOCATION_DEADLINE_ENABLED:true}

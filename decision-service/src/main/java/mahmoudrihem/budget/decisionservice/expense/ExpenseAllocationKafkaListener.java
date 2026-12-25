@@ -44,6 +44,12 @@ public class ExpenseAllocationKafkaListener {
                 intakeService.handleFinalAmountSubmission(event);
                 logger.debug("Handled final amount event {}", event.eventId());
             }
+            case ExpenseAllocationIntakeService.ADDITIONAL_FUNDING_REQUESTED_EVENT_TYPE -> {
+                ExpenseAdditionalFundingRequestedEvent event = deserialize(record.value(), ExpenseAdditionalFundingRequestedEvent.class);
+                validateKey(record.key(), event.requestId());
+                intakeService.handleAdditionalFundingRequest(event);
+                logger.debug("Handled additional funding event {}", event.eventId());
+            }
             default -> throw new IllegalArgumentException("Unsupported allocation event type: " + eventType);
         }
     }

@@ -105,12 +105,17 @@ public class ReviewService {
 
     @Transactional
     public FinalSpendingDecisionView approveFinalSpending(UUID reviewId, BudgetAccessContext actor) {
+        Review candidate = findFinalSpendingReview(reviewId);
+        Allocation allocation = allocationRepository.lockById(candidate.getAllocation().getId())
+                .orElseThrow(() -> new BudgetException(BudgetException.Code.ALLOCATION_NOT_FOUND,
+                        "Allocation not found for final spending review"));
         Review review = lockFinalSpendingReview(reviewId);
         authorizeProject(actor, review.getProjectId());
         preventSelfApproval(review, actor);
-        Allocation allocation = allocationRepository.lockById(review.getAllocation().getId())
-                .orElseThrow(() -> new BudgetException(BudgetException.Code.ALLOCATION_NOT_FOUND,
-                        "Allocation not found for final spending review"));
+        if (reviewRepository.existsByAllocation_IdAndType(allocation.getId(), ReviewType.ADDITIONAL_FUNDING)) {
+            throw new BudgetException(BudgetException.Code.ALLOCATION_NOT_OPEN,
+                    "The additional-funding request must be decided before closing the allocation");
+        }
         if (allocation.getCompletedAt() != null || !CurrencyPrecision.isValid(
                 allocation.getCategory().getBudget().getCurrency(), review.getRequestedAmount())
                 || review.getRequestedAmount().compareTo(allocation.getApprovedAmount()) > 0) {
@@ -124,6 +129,7 @@ public class ReviewService {
         allocation.setAmountSpent(review.getRequestedAmount());
         allocation.setCompletedAt(now);
         allocation.setStatus(allocation.getDeadline().isAfter(now) ? AllocationStatus.CLOSED : AllocationStatus.EXPIRED);
+        allocation.setFinalSubmissionNotBefore(null);
         allocation.setUpdatedAt(now);
         allocationOutboxPublisher.publishFinalAmountApproved(review, releasedAmount, actor.correlationId(), now);
         auditPublisher.publish(reviewAudit("FINAL_SPENDING_APPROVED", review, actor, Map.of(
@@ -150,12 +156,13 @@ public class ReviewService {
                 || request.reason().length() > 2000) {
             throw invalidRequest("A rejection reason between 1 and 2000 characters is required");
         }
+        Review candidate = findFinalSpendingReview(reviewId);
+        Allocation allocation = allocationRepository.lockById(candidate.getAllocation().getId())
+                .orElseThrow(() -> new BudgetException(BudgetException.Code.ALLOCATION_NOT_FOUND,
+                        "Allocation not found for final spending review"));
         Review review = lockFinalSpendingReview(reviewId);
         authorizeProject(actor, review.getProjectId());
         preventSelfApproval(review, actor);
-        Allocation allocation = allocationRepository.lockById(review.getAllocation().getId())
-                .orElseThrow(() -> new BudgetException(BudgetException.Code.ALLOCATION_NOT_FOUND,
-                        "Allocation not found for final spending review"));
         if (allocation.getCompletedAt() != null) {
             throw new BudgetException(BudgetException.Code.ALLOCATION_NOT_OPEN,
                     "The allocation has already been completed");
@@ -163,7 +170,10 @@ public class ReviewService {
 
         Instant now = Instant.now();
         String reason = request.reason().strip();
-        allocation.setStatus(allocation.getDeadline().isAfter(now)
+        boolean fundingReviewPending = reviewRepository.existsByAllocation_IdAndType(
+                allocation.getId(), ReviewType.ADDITIONAL_FUNDING);
+        allocation.setStatus(fundingReviewPending ? AllocationStatus.AWAITING_MANAGER_REVIEW
+                : allocation.getDeadline().isAfter(now)
                 ? AllocationStatus.ACTIVE : AllocationStatus.AWAITING_FINAL_AMOUNT);
         allocation.setUpdatedAt(now);
         allocationOutboxPublisher.publishFinalAmountRejected(review, reason, actor.correlationId(), now);
@@ -303,6 +313,20 @@ public class ReviewService {
             throw invalidRequest("A review ID is required");
         }
         Review review = reviewRepository.lockById(reviewId)
+                .orElseThrow(() -> new BudgetException(BudgetException.Code.REVIEW_NOT_FOUND,
+                        "Pending final spending review not found: " + reviewId));
+        if (review.getType() != ReviewType.FINAL_SPENDING) {
+            throw new BudgetException(BudgetException.Code.REVIEW_NOT_FOUND,
+                    "Pending final spending review not found: " + reviewId);
+        }
+        return review;
+    }
+
+    private Review findFinalSpendingReview(UUID reviewId) {
+        if (reviewId == null) {
+            throw invalidRequest("A review ID is required");
+        }
+        Review review = reviewRepository.findById(reviewId)
                 .orElseThrow(() -> new BudgetException(BudgetException.Code.REVIEW_NOT_FOUND,
                         "Pending final spending review not found: " + reviewId));
         if (review.getType() != ReviewType.FINAL_SPENDING) {

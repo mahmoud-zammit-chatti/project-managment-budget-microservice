@@ -31,4 +31,8 @@ public interface AllocationRepository extends JpaRepository<Allocation, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Allocation a where a.status = mahmoudrihem.budget.decisionservice.domain.AllocationStatus.ACTIVE and a.deadline <= :now order by a.deadline, a.id")
     List<Allocation> lockDueActiveAllocations(@Param("now") java.time.Instant now, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Allocation a where a.completedAt is null and a.expiryNotifiedAt is null and a.deadline <= :now and a.status in (mahmoudrihem.budget.decisionservice.domain.AllocationStatus.ACTIVE, mahmoudrihem.budget.decisionservice.domain.AllocationStatus.EXPIRED, mahmoudrihem.budget.decisionservice.domain.AllocationStatus.AWAITING_FINAL_AMOUNT, mahmoudrihem.budget.decisionservice.domain.AllocationStatus.AWAITING_MANAGER_REVIEW) order by a.deadline, a.id")
+    List<Allocation> lockDueAllocationsForExpiryNotification(@Param("now") java.time.Instant now, Pageable pageable);
 }

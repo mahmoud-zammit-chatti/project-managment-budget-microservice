@@ -32,6 +32,8 @@ public class OutboxEvent {
     private int attempts;
     @Column(name = "last_attempt_at")
     private Instant lastAttemptAt;
+    @Column(name = "next_attempt_at")
+    private Instant nextAttemptAt;
     @Column(name = "last_error", columnDefinition = "text")
     private String lastError;
 }
