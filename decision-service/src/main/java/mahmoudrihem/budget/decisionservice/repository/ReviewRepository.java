@@ -15,6 +15,7 @@ public interface ReviewRepository extends JpaRepository<Review, UUID> {
     Optional<Review> findByRequestId(UUID requestId);
     List<Review> findByAllocationIdAndType(UUID allocationId, ReviewType type);
     boolean existsByBudget_Id(UUID budgetId);
+    boolean existsByCategory_Id(UUID categoryId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Review r where r.id = :id")

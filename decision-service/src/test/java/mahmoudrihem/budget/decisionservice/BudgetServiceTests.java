@@ -2,18 +2,29 @@ package mahmoudrihem.budget.decisionservice;
 
 import mahmoudrihem.budget.decisionservice.audit.BudgetAuditPublisher;
 import mahmoudrihem.budget.decisionservice.audit.BudgetAuditRecord;
+import mahmoudrihem.budget.decisionservice.audit.KafkaBudgetAuditPublisher;
+import mahmoudrihem.budget.decisionservice.domain.Allocation;
+import mahmoudrihem.budget.decisionservice.domain.AllocationStatus;
 import mahmoudrihem.budget.decisionservice.domain.Category;
+import mahmoudrihem.budget.decisionservice.domain.OutboxEvent;
 import mahmoudrihem.budget.decisionservice.domain.Review;
 import mahmoudrihem.budget.decisionservice.domain.ReviewType;
+import mahmoudrihem.budget.decisionservice.repository.AllocationRepository;
 import mahmoudrihem.budget.decisionservice.repository.BudgetRepository;
 import mahmoudrihem.budget.decisionservice.repository.CategoryRepository;
+import mahmoudrihem.budget.decisionservice.repository.OutboxEventRepository;
 import mahmoudrihem.budget.decisionservice.repository.ReviewRepository;
 import mahmoudrihem.budget.decisionservice.service.BudgetException;
 import mahmoudrihem.budget.decisionservice.service.BudgetService;
+import mahmoudrihem.budget.decisionservice.service.CategoryService;
 import mahmoudrihem.budget.decisionservice.service.dto.BudgetAccessContext;
 import mahmoudrihem.budget.decisionservice.service.dto.BudgetRole;
 import mahmoudrihem.budget.decisionservice.service.dto.BudgetView;
+import mahmoudrihem.budget.decisionservice.service.dto.CategoryView;
 import mahmoudrihem.budget.decisionservice.service.dto.CreateBudgetRequest;
+import mahmoudrihem.budget.decisionservice.service.dto.CreateCategoryRequest;
+import mahmoudrihem.budget.decisionservice.service.dto.ReactivateCategoryRequest;
+import mahmoudrihem.budget.decisionservice.service.dto.UpdateCategoryRequest;
 import mahmoudrihem.budget.decisionservice.service.dto.UpdateBudgetRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +37,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -37,20 +49,25 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest
+@SpringBootTest(properties = "decision-service.audit.kafka.publisher-enabled=false")
 @AutoConfigureMockMvc
 @Import(BudgetServiceTests.TestAuditConfiguration.class)
 class BudgetServiceTests {
     @Autowired
     private BudgetService budgetService;
+
+    @Autowired
+    private CategoryService categoryService;
 
     @Autowired
     private BudgetRepository budgetRepository;
@@ -59,7 +76,13 @@ class BudgetServiceTests {
     private CategoryRepository categoryRepository;
 
     @Autowired
+    private AllocationRepository allocationRepository;
+
+    @Autowired
     private ReviewRepository reviewRepository;
+
+    @Autowired
+    private OutboxEventRepository outboxEventRepository;
 
     @Autowired
     private RecordingAuditPublisher auditPublisher;
@@ -200,15 +223,17 @@ class BudgetServiceTests {
     }
 
     @Test
-    void auditFailureDoesNotRollBackCommittedBudgetMutation() {
+    void budgetMutationCommitsWithAuditOutboxWithoutWaitingForAuditService() {
         UUID projectId = UUID.randomUUID();
-        auditPublisher.failNext = true;
-
         BudgetView budget = budgetService.createBudget(
                 new CreateBudgetRequest(projectId, "USD", new BigDecimal("100.00")), manager(projectId));
 
         assertTrue(budgetRepository.findById(budget.id()).isPresent());
-        assertTrue(auditPublisher.records.isEmpty());
+        BudgetAuditRecord record = auditPublisher.records.getLast();
+        OutboxEvent event = outboxEventRepository.findById(record.eventId()).orElseThrow();
+        assertEquals("audit.entity-action.v1", event.getEventType());
+        assertEquals(budget.id(), event.getAggregateId());
+        assertNull(event.getPublishedAt());
     }
 
     @Test
@@ -257,7 +282,122 @@ class BudgetServiceTests {
         assertEquals(BudgetException.Code.DEPENDENTS_EXIST, hasReview.getCode());
     }
 
-    private void addCategory(BudgetView budgetView, BigDecimal amount) {
+    @Test
+    void categoryRoutesCreateReadUpdateArchiveAndReactivateWithKafkaAudit() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        BudgetAccessContext actor = manager(projectId);
+        BudgetView budget = budgetService.createBudget(
+                new CreateBudgetRequest(projectId, "USD", new BigDecimal("1000.00")), actor);
+
+        mockMvc.perform(authorized(post("/api/v1/budgets/{budgetId}/categories", budget.id()), actor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Travel\",\"limitAmount\":100.00}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.name").value("Travel"))
+                .andExpect(jsonPath("$.archived").value(false));
+
+        UUID categoryId = categoryRepository.findByBudget_IdAndName(budget.id(), "Travel").orElseThrow().getId();
+        mockMvc.perform(authorized(get("/api/v1/budgets/{budgetId}/categories", budget.id()), actor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(categoryId.toString()));
+        mockMvc.perform(authorized(get("/api/v1/categories/{categoryId}", categoryId), actor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currency").value("USD"));
+        mockMvc.perform(authorized(put("/api/v1/categories/{categoryId}", categoryId), actor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Travel\",\"limitAmount\":80.00}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.limitAmount").value(80.00));
+        mockMvc.perform(authorized(post("/api/v1/categories/{categoryId}/archive", categoryId), actor))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.archived").value(true))
+                .andExpect(jsonPath("$.limitAmount").value(0.00));
+        mockMvc.perform(authorized(post("/api/v1/categories/{categoryId}/reactivate", categoryId), actor)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"newAvailableAmount\":25.00}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.archived").value(false))
+                .andExpect(jsonPath("$.limitAmount").value(25.00));
+
+        BudgetAuditRecord categoryAudit = auditPublisher.records.getLast();
+        assertEquals("CATEGORY_REACTIVATED", categoryAudit.action());
+        assertEquals("CATEGORY", categoryAudit.entityType());
+        OutboxEvent event = outboxEventRepository.findById(categoryAudit.eventId()).orElseThrow();
+        assertEquals("audit.entity-action.v1", event.getEventType());
+        assertEquals(categoryId, event.getAggregateId());
+    }
+
+    @Test
+    void categoryLimitsRespectBudgetAndCommittedAllocationCapacity() {
+        UUID projectId = UUID.randomUUID();
+        BudgetAccessContext actor = manager(projectId);
+        BudgetView budget = budgetService.createBudget(
+                new CreateBudgetRequest(projectId, "EUR", new BigDecimal("100.00")), actor);
+        CategoryView category = categoryService.createCategory(
+                budget.id(), new CreateCategoryRequest("Supplies", new BigDecimal("80.00")), actor);
+
+        BudgetException exceedsBudget = assertThrows(BudgetException.class, () -> categoryService.createCategory(
+                budget.id(), new CreateCategoryRequest("Travel", new BigDecimal("21.00")), actor));
+        assertEquals(BudgetException.Code.TOTAL_BELOW_CATEGORY_LIMITS, exceedsBudget.getCode());
+
+        addAllocation(categoryRepository.findById(category.id()).orElseThrow(), new BigDecimal("60.00"), null, false);
+        BudgetException belowCommitted = assertThrows(BudgetException.class, () -> categoryService.updateCategory(
+                category.id(), new UpdateCategoryRequest("Supplies", new BigDecimal("59.00")), actor));
+        assertEquals(BudgetException.Code.CATEGORY_LIMIT_BELOW_COMMITTED, belowCommitted.getCode());
+
+        CategoryView increased = categoryService.updateCategory(
+                category.id(), new UpdateCategoryRequest("Supplies", new BigDecimal("90.00")), actor);
+        assertEquals(0, new BigDecimal("90.00").compareTo(increased.limitAmount()));
+    }
+
+    @Test
+    void archiveReturnsUnusedLimitAndReactivationAddsNewFundsToHistoricalSpending() {
+        UUID projectId = UUID.randomUUID();
+        BudgetAccessContext actor = manager(projectId);
+        BudgetView budget = budgetService.createBudget(
+                new CreateBudgetRequest(projectId, "EUR", new BigDecimal("2000.00")), actor);
+        CategoryView categoryView = categoryService.createCategory(
+                budget.id(), new CreateCategoryRequest("Equipment", new BigDecimal("1000.00")), actor);
+        Category category = categoryRepository.findById(categoryView.id()).orElseThrow();
+        addAllocation(category, new BigDecimal("1000.00"), new BigDecimal("700.00"), true);
+
+        CategoryView archived = categoryService.archiveCategory(category.getId(), actor);
+        assertTrue(archived.archived());
+        assertEquals(0, new BigDecimal("700.00").compareTo(archived.limitAmount()));
+
+        CategoryView reactivated = categoryService.reactivateCategory(
+                category.getId(), new ReactivateCategoryRequest(new BigDecimal("300.00")), actor);
+        assertFalse(reactivated.archived());
+        assertEquals(0, new BigDecimal("1000.00").compareTo(reactivated.limitAmount()));
+    }
+
+    @Test
+    void categoriesWithPendingReviewsOrUnfinishedAllocationsCannotBeArchived() {
+        UUID projectId = UUID.randomUUID();
+        BudgetAccessContext actor = manager(projectId);
+        BudgetView budget = budgetService.createBudget(
+                new CreateBudgetRequest(projectId, "USD", new BigDecimal("1000.00")), actor);
+        CategoryView pendingCategory = categoryService.createCategory(
+                budget.id(), new CreateCategoryRequest("Pending", new BigDecimal("200.00")), actor);
+        Category pending = categoryRepository.findById(pendingCategory.id()).orElseThrow();
+        addReviewForCategory(budget, pending);
+
+        BudgetException hasReview = assertThrows(BudgetException.class, () -> categoryService.archiveCategory(pending.getId(), actor));
+        assertEquals(BudgetException.Code.CATEGORY_HAS_OPEN_WORK, hasReview.getCode());
+
+        CategoryView activeCategory = categoryService.createCategory(
+                budget.id(), new CreateCategoryRequest("Active", new BigDecimal("200.00")), actor);
+        Category active = categoryRepository.findById(activeCategory.id()).orElseThrow();
+        addAllocation(active, new BigDecimal("50.00"), null, false);
+        BudgetException hasAllocation = assertThrows(BudgetException.class, () -> categoryService.archiveCategory(active.getId(), actor));
+        assertEquals(BudgetException.Code.CATEGORY_HAS_OPEN_WORK, hasAllocation.getCode());
+
+        BudgetException forbidden = assertThrows(BudgetException.class, () -> categoryService.getCategory(
+                pending.getId(), manager(UUID.randomUUID())));
+        assertEquals(BudgetException.Code.FORBIDDEN, forbidden.getCode());
+    }
+
+    private Category addCategory(BudgetView budgetView, BigDecimal amount) {
         Category category = new Category();
         category.setId(UUID.randomUUID());
         category.setBudget(budgetRepository.findById(budgetView.id()).orElseThrow());
@@ -266,7 +406,40 @@ class BudgetServiceTests {
         category.setArchived(false);
         category.setCreatedAt(Instant.now());
         category.setUpdatedAt(Instant.now());
-        categoryRepository.saveAndFlush(category);
+        return categoryRepository.saveAndFlush(category);
+    }
+
+    private void addAllocation(Category category, BigDecimal approved, BigDecimal finalSpent, boolean completed) {
+        Instant now = Instant.now();
+        Allocation allocation = new Allocation();
+        allocation.setId(UUID.randomUUID());
+        allocation.setCategory(category);
+        allocation.setOriginalRequestId(UUID.randomUUID());
+        allocation.setEmployeeId(UUID.randomUUID());
+        allocation.setApprovedAmount(approved);
+        allocation.setFinalSpentAmount(finalSpent);
+        allocation.setDeadline(now.plusSeconds(3600));
+        allocation.setCompletedAt(completed ? now : null);
+        allocation.setStatus(completed ? AllocationStatus.CLOSED : AllocationStatus.ACTIVE);
+        allocation.setCreatedAt(now);
+        allocation.setUpdatedAt(now);
+        allocationRepository.saveAndFlush(allocation);
+    }
+
+    private void addReviewForCategory(BudgetView budgetView, Category category) {
+        UUID requestId = UUID.randomUUID();
+        Review review = new Review();
+        review.setId(UUID.randomUUID());
+        review.setRequestId(requestId);
+        review.setOriginalRequestId(requestId);
+        review.setProjectId(budgetView.projectId());
+        review.setEmployeeId(UUID.randomUUID());
+        review.setBudget(budgetRepository.findById(budgetView.id()).orElseThrow());
+        review.setCategory(category);
+        review.setType(ReviewType.INITIAL_SUBMISSION);
+        review.setRequestedAmount(new BigDecimal("50.00"));
+        review.setCreatedAt(Instant.now());
+        reviewRepository.saveAndFlush(review);
     }
 
     private void addReview(BudgetView budgetView) {
@@ -288,25 +461,33 @@ class BudgetServiceTests {
         return new BudgetAccessContext(UUID.randomUUID(), BudgetRole.PROJECT_MANAGER, Set.of(projectId), UUID.randomUUID());
     }
 
+    private static MockHttpServletRequestBuilder authorized(MockHttpServletRequestBuilder request, BudgetAccessContext actor) {
+        return request
+                .header("X-Actor-Id", actor.actorId().toString())
+                .header("X-Actor-Role", actor.role().name())
+                .header("X-Assigned-Project-Ids", actor.assignedProjectIds().stream().map(UUID::toString).reduce((left, right) -> left + "," + right).orElse(""));
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     static class TestAuditConfiguration {
         @Bean
         @Primary
-        RecordingAuditPublisher recordingAuditPublisher() {
-            return new RecordingAuditPublisher();
+        RecordingAuditPublisher recordingAuditPublisher(KafkaBudgetAuditPublisher publisher) {
+            return new RecordingAuditPublisher(publisher);
         }
     }
 
     static class RecordingAuditPublisher implements BudgetAuditPublisher {
         private final List<BudgetAuditRecord> records = new CopyOnWriteArrayList<>();
-        private volatile boolean failNext;
+        private final KafkaBudgetAuditPublisher publisher;
+
+        RecordingAuditPublisher(KafkaBudgetAuditPublisher publisher) {
+            this.publisher = publisher;
+        }
 
         @Override
         public void publish(BudgetAuditRecord record) {
-            if (failNext) {
-                failNext = false;
-                throw new IllegalStateException("Audit Service unavailable");
-            }
+            publisher.publish(record);
             records.add(record);
         }
     }

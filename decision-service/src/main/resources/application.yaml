@@ -3,16 +3,28 @@ spring:
     name: decision-service
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5434/decision_service_db}
-    username: ${DECISION_DB_USERNAME:decision_service}
-    password: ${DECISION_DB_PASSWORD:decision_service}
+    username: ${DECISION_DB_USERNAME}
+    password: ${DECISION_DB_PASSWORD}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9094}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
   jpa:
     hibernate:
       ddl-auto: validate
     open-in-view: false
 decision-service:
   audit:
+    kafka:
+      topic: ${AUDIT_KAFKA_TOPIC:audit.events.v1}
+      publisher-enabled: ${AUDIT_KAFKA_PUBLISHER_ENABLED:true}
+      poll-interval-ms: ${AUDIT_KAFKA_POLL_INTERVAL_MS:1000}
+      batch-size: ${AUDIT_KAFKA_BATCH_SIZE:20}
+      publish-timeout-ms: ${AUDIT_KAFKA_PUBLISH_TIMEOUT_MS:5000}
+  ai:
     grpc:
-      host: ${AUDIT_GRPC_HOST:localhost}
-      port: ${AUDIT_GRPC_PORT:6565}
-      plaintext: ${AUDIT_GRPC_PLAINTEXT:true}
-      timeout-ms: ${AUDIT_GRPC_TIMEOUT_MS:1000}
+      host: ${AI_GRPC_HOST:localhost}
+      port: ${AI_GRPC_PORT:6566}
+      plaintext: ${AI_GRPC_PLAINTEXT:true}
+      timeout-ms: ${AI_GRPC_TIMEOUT_MS:2000}

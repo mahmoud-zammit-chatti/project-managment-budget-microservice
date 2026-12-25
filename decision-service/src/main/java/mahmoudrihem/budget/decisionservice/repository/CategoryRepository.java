@@ -13,6 +13,8 @@ import java.util.UUID;
 
 public interface CategoryRepository extends JpaRepository<Category, UUID> {
     List<Category> findByBudgetId(UUID budgetId);
+    List<Category> findByBudget_IdOrderByCreatedAtAsc(UUID budgetId);
+    Optional<Category> findByBudget_IdAndName(UUID budgetId, String name);
     boolean existsByBudget_Id(UUID budgetId);
 
     @Query("select coalesce(sum(c.limitAmount), 0) from Category c where c.budget.id = :budgetId")

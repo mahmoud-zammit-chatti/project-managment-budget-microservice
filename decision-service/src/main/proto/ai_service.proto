@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package budget.ai.v1;
+
+option java_multiple_files = true;
+option java_package = "mahmoudrihem.budget.ai.v1";
+option java_outer_classname = "AiServiceContract";
+
+service AiService {
+  rpc RecommendCategory(CategoryRecommendationRequest) returns (CategoryRecommendationResponse);
+}
+
+message CategoryRecommendationRequest {
+  string request_id = 1;
+  string project_id = 2;
+  string budget_id = 3;
+  string title = 4;
+  string reason = 5;
+  repeated CandidateCategory categories = 6;
+}
+
+message CandidateCategory {
+  string category_id = 1;
+  string name = 2;
+}
+
+message CategoryRecommendationResponse {
+  string category_id = 1;
+  double confidence = 2;
+  string model_version = 3;
+  string explanation = 4;
+}

@@ -8,6 +8,12 @@ public class BudgetException extends RuntimeException {
         PROJECT_BUDGET_EXISTS,
         DEPENDENTS_EXIST,
         TOTAL_BELOW_CATEGORY_LIMITS,
+        CATEGORY_NOT_FOUND,
+        CATEGORY_NAME_EXISTS,
+        CATEGORY_ARCHIVED,
+        CATEGORY_NOT_ARCHIVED,
+        CATEGORY_HAS_OPEN_WORK,
+        CATEGORY_LIMIT_BELOW_COMMITTED,
         INVALID_AMOUNT,
         INVALID_CURRENCY
     }

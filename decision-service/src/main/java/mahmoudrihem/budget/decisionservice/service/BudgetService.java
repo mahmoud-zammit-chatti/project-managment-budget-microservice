@@ -12,12 +12,9 @@ import mahmoudrihem.budget.decisionservice.service.dto.BudgetRole;
 import mahmoudrihem.budget.decisionservice.service.dto.BudgetView;
 import mahmoudrihem.budget.decisionservice.service.dto.CreateBudgetRequest;
 import mahmoudrihem.budget.decisionservice.service.dto.UpdateBudgetRequest;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -30,7 +27,6 @@ import java.util.Set;
 import java.util.UUID;
 
 @Service
-@Slf4j
 public class BudgetService {
     private static final int MAX_INTEGER_DIGITS = 15;
 
@@ -83,30 +79,30 @@ public class BudgetService {
             );
         }
 
-        auditAfterCommit(auditRecord("BUDGET_CREATED", budget, actor, null, budget.getTotalAmount(), now));
+        auditPublisher.publish(auditRecord("BUDGET_CREATED", budget, actor, null, budget.getTotalAmount(), now));
         return toView(budget);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public BudgetView getBudget(UUID budgetId, BudgetAccessContext actor) {
         requireBudgetId(budgetId);
         Budget budget = budgetRepository.findById(budgetId)
                 .orElseThrow(() -> notFound(budgetId));
         authorizeProject(actor, budget.getProjectId());
-        auditAfterCommit(auditRecord("BUDGET_READ", budget, actor, null, budget.getTotalAmount(), Instant.now()));
+        auditPublisher.publish(auditRecord("BUDGET_READ", budget, actor, null, budget.getTotalAmount(), Instant.now()));
         return toView(budget);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public BudgetView getBudgetForProject(UUID projectId, BudgetAccessContext actor) {
         authorizeProject(actor, projectId);
         Budget budget = budgetRepository.findByProjectId(projectId)
                 .orElseThrow(() -> notFoundForProject(projectId));
-        auditAfterCommit(auditRecord("BUDGET_READ", budget, actor, null, budget.getTotalAmount(), Instant.now()));
+        auditPublisher.publish(auditRecord("BUDGET_READ", budget, actor, null, budget.getTotalAmount(), Instant.now()));
         return toView(budget);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<BudgetView> listBudgets(BudgetAccessContext actor) {
         requireManager(actor);
         Set<UUID> projectIds = actor.assignedProjectIds();
@@ -119,7 +115,7 @@ public class BudgetService {
                 "budgetCount", Integer.toString(budgets.size()),
                 "budgetIds", budgets.stream().map(budget -> budget.id().toString()).sorted().reduce((left, right) -> left + "," + right).orElse("")
         );
-        auditAfterCommit(new BudgetAuditRecord(
+        auditPublisher.publish(new BudgetAuditRecord(
                 UUID.randomUUID(),
                 "BUDGET",
                 "",
@@ -162,7 +158,7 @@ public class BudgetService {
         budget.setUpdatedAt(now);
         budgetRepository.flush();
 
-        auditAfterCommit(auditRecord("BUDGET_UPDATED", budget, actor, previousAmount, request.totalAmount(), now));
+        auditPublisher.publish(auditRecord("BUDGET_UPDATED", budget, actor, previousAmount, request.totalAmount(), now));
         return toView(budget);
     }
 
@@ -191,7 +187,7 @@ public class BudgetService {
         }
 
         Instant now = Instant.now();
-        auditAfterCommit(auditRecord("BUDGET_DELETED", budget, actor, budget.getTotalAmount(), null, now));
+        auditPublisher.publish(auditRecord("BUDGET_DELETED", budget, actor, budget.getTotalAmount(), null, now));
     }
 
     private static String normalizeCurrency(String currencyCode) {
@@ -241,25 +237,6 @@ public class BudgetService {
         }
     }
 
-    private void auditAfterCommit(BudgetAuditRecord record) {
-        Runnable publish = () -> {
-            try {
-                auditPublisher.publish(record);
-            } catch (RuntimeException exception) {
-                log.warn("Could not publish budget audit action {}", record.eventId(), exception);
-            }
-        };
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            publish.run();
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                publish.run();
-            }
-        });
-    }
 
     private static BudgetAuditRecord auditRecord(
             String action,

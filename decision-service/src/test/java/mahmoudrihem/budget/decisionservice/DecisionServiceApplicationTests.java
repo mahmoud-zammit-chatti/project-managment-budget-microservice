@@ -3,7 +3,7 @@ package mahmoudrihem.budget.decisionservice;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest
+@SpringBootTest(properties = "decision-service.audit.kafka.publisher-enabled=false")
 class DecisionServiceApplicationTests {
 
     @Test

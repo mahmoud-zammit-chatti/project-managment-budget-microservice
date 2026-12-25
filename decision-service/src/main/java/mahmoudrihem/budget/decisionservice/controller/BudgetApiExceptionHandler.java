@@ -32,9 +32,12 @@ public class BudgetApiExceptionHandler {
     private static HttpStatus statusFor(BudgetException.Code code) {
         return switch (code) {
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
+            case CATEGORY_NOT_FOUND -> HttpStatus.NOT_FOUND;
             case FORBIDDEN -> HttpStatus.FORBIDDEN;
             case INVALID_REQUEST, INVALID_AMOUNT, INVALID_CURRENCY -> HttpStatus.BAD_REQUEST;
-            case PROJECT_BUDGET_EXISTS, DEPENDENTS_EXIST, TOTAL_BELOW_CATEGORY_LIMITS -> HttpStatus.CONFLICT;
+            case PROJECT_BUDGET_EXISTS, DEPENDENTS_EXIST, TOTAL_BELOW_CATEGORY_LIMITS,
+                    CATEGORY_NAME_EXISTS, CATEGORY_ARCHIVED, CATEGORY_NOT_ARCHIVED,
+                    CATEGORY_HAS_OPEN_WORK, CATEGORY_LIMIT_BELOW_COMMITTED -> HttpStatus.CONFLICT;
         };
     }
 
