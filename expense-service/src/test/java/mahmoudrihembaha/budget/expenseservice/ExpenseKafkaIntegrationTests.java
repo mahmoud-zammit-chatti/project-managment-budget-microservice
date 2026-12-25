@@ -128,6 +128,47 @@ class ExpenseKafkaIntegrationTests {
         kafka.send(topic, requestId.toString(), mapper.writeValueAsString(event)).get(15, TimeUnit.SECONDS);
     }
 
+    @Test
+    void simulatesAcceptedAndRejectedRequestsWithLocalScript() throws Exception {
+        await(() -> listeners.getListenerContainers().stream().anyMatch(container ->
+            container.getAssignedPartitions() != null && !container.getAssignedPartitions().isEmpty()));
+        UUID project = UUID.randomUUID();
+        UUID accepted = service.create(new CreateExpenseRequest(project, "demo-a", "Training",
+            "Conference", BigDecimal.TEN, "TND")).requestId();
+        UUID rejected = service.create(new CreateExpenseRequest(project, "demo-b", "Travel",
+            "Trip", BigDecimal.TEN, "TND")).requestId();
+        UUID allocation = UUID.randomUUID();
+        var eventIds = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        try {
+            simulate("Approve", accepted, project, eventIds.get(0));
+            await(() -> expenses.findById(accepted).orElseThrow().getStatus() == ExpenseStatus.APPROVED);
+            simulate("Allocate", accepted, project, eventIds.get(1), "-AllocationId", allocation.toString(),
+                "-Amount", "10", "-Currency", "TND", "-Deadline", Instant.now().plusSeconds(3600).toString());
+            simulate("Reject", rejected, project, eventIds.get(2));
+            await(() -> expenses.findById(accepted).orElseThrow().getStatus() == ExpenseStatus.ALLOCATED);
+            await(() -> expenses.findById(rejected).orElseThrow().getStatus() == ExpenseStatus.REJECTED);
+        } finally {
+            transactions.executeWithoutResult(tx -> {
+                outbox.deleteAll(outbox.findByRequestId(accepted));
+                outbox.deleteAll(outbox.findByRequestId(rejected));
+                processed.deleteAllById(eventIds);
+                expenses.deleteAllById(List.of(accepted, rejected));
+            });
+        }
+    }
+
+    private void simulate(String action, UUID requestId, UUID projectId, UUID eventId, String... extra)
+        throws Exception {
+        var args = new java.util.ArrayList<>(List.of("pwsh", "-NoProfile", "-File", "scripts/simulate-decision.ps1",
+            "-Action", action, "-RequestId", requestId.toString(), "-ProjectId", projectId.toString(),
+            "-EventId", eventId.toString()));
+        args.addAll(List.of(extra));
+        var process = new ProcessBuilder(args).redirectErrorStream(true).start();
+        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue();
+        assertThat(process.exitValue()).withFailMessage(output).isZero();
+    }
+
     private static void await(Callable<Boolean> condition) throws Exception {
         Instant deadline = Instant.now().plusSeconds(45);
         while (Instant.now().isBefore(deadline)) {

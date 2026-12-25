@@ -97,3 +97,7 @@ Un refus local du circuit breaker ou du bulkhead reporte la livraison de 5 secon
 Les paramètres sont configurables dans application.yml sous audit.resilience et audit.grpc.deadline-ms. Les variables d’environnement correspondantes commencent par AUDIT_.
 
 Les tests AuditResilienceTests couvrent les reprises, le délai, l’ouverture et la récupération du circuit, ainsi que la limite de concurrence.
+
+## Essais Swagger et scénarios
+
+Swagger UI est disponible à http://localhost:8081/swagger-ui.html après démarrage du service. Le [guide de parcours](docs/flow-scenarios.md) décrit les deux demandes, les événements simulés et les commandes pour les essais locaux.

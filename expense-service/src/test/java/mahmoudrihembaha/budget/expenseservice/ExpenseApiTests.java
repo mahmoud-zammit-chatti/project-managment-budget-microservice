@@ -47,6 +47,18 @@ class ExpenseApiTests {
     }
 
     @Test
+    void documentsRestOperationsInOpenApi() throws Exception {
+        mvc.perform(get("/v3/api-docs"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.info.title").value("Budget — Expense Service"))
+            .andExpect(jsonPath("$.paths['/api/expenses'].post.description").exists())
+            .andExpect(jsonPath("$.paths['/api/expenses'].get.description").exists())
+            .andExpect(jsonPath("$.paths['/api/expenses/{requestId}'].get.description").exists())
+            .andExpect(jsonPath("$.paths['/api/expenses/{requestId}/spending'].patch.description").exists())
+            .andExpect(jsonPath("$.paths['/api/expenses/{requestId}/finalize'].post.description").exists());
+    }
+
+    @Test
     void createsAndListsExpense() throws Exception {
         mvc.perform(post("/api/expenses").contentType(APPLICATION_JSON).content("""
             {"projectId":"11111111-1111-1111-1111-111111111111","employeeId":"emp-1","title":"Training","reason":"Conference",
@@ -127,5 +139,7 @@ class ExpenseApiTests {
         }
     }
 }
+
+
 
 
