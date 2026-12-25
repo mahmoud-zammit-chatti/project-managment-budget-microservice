@@ -1,0 +1,20 @@
+package mahmoudrihem.budget.decisionservice.repository;
+
+import jakarta.persistence.LockModeType;
+import mahmoudrihem.budget.decisionservice.domain.Allocation;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface AllocationRepository extends JpaRepository<Allocation, UUID> {
+    Optional<Allocation> findByOriginalRequestId(UUID requestId);
+    List<Allocation> findByCategoryId(UUID categoryId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Allocation a where a.id = :id")
+    Optional<Allocation> lockById(@Param("id") UUID id);
+}

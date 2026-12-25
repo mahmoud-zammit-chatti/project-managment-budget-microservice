@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package budget.audit.v1;
+
+option java_multiple_files = true;
+option java_package = "mahmoudrihem.budget.audit.v1";
+option java_outer_classname = "AuditServiceContract";
+
+// The remote Audit Service contract. The Audit Service is a separate application.
+service AuditService {
+  rpc RecordEvent(AuditEvent) returns (AuditAcknowledgement);
+}
+
+message AuditEvent {
+  string event_id = 1;
+  string entity_type = 2;
+  string entity_id = 3;
+  string action = 4;
+  string project_id = 5;
+  string actor_id = 6;
+  string actor_role = 7;
+  int64 occurred_at_epoch_millis = 8;
+  string correlation_id = 9;
+  // String values preserve exact decimal representations and support entity-specific fields.
+  map<string, string> details = 10;
+}
+
+message AuditAcknowledgement {
+  bool recorded = 1;
+}

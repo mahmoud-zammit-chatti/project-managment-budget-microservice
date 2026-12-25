@@ -1,0 +1,18 @@
+spring:
+  application:
+    name: decision-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5434/decision_service_db}
+    username: ${DECISION_DB_USERNAME:decision_service}
+    password: ${DECISION_DB_PASSWORD:decision_service}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+decision-service:
+  audit:
+    grpc:
+      host: ${AUDIT_GRPC_HOST:localhost}
+      port: ${AUDIT_GRPC_PORT:6565}
+      plaintext: ${AUDIT_GRPC_PLAINTEXT:true}
+      timeout-ms: ${AUDIT_GRPC_TIMEOUT_MS:1000}
