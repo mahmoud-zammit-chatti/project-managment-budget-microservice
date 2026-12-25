@@ -12,6 +12,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 class OutboxEventTests {
 
     @Test
+    void defersLocallyRejectedCallsWithoutUsingDeliveryAttempts() {
+        Instant now = Instant.now();
+        var event = new ExpenseEvent(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+            null, EventType.EXPENSE_CREATED, BigDecimal.TEN, "TND", now, "employee");
+        var outbox = new OutboxEvent(event, "{}");
+        outbox.acknowledge(Destination.KAFKA);
+        outbox.defer(Destination.AUDIT, now.plusSeconds(5), "Circuit open");
+        assertThat(outbox.getAuditAttempts()).isZero();
+        assertThat(outbox.isDue(Destination.AUDIT, now)).isFalse();
+        assertThat(outbox.isDue(Destination.AUDIT, now.plusSeconds(5))).isTrue();
+        assertThat(outbox.getKafkaStatus()).isEqualTo(DeliveryStatus.DELIVERED);
+    }
+    @Test
     void tracksDestinationsAndReplaysOnlyFailedDelivery() {
         Instant now = Instant.now();
         var event = new ExpenseEvent(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
@@ -31,3 +44,4 @@ class OutboxEventTests {
         assertThat(outbox.isFullyDelivered()).isTrue();
     }
 }
+

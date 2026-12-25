@@ -111,6 +111,15 @@ public class OutboxEvent {
         }
     }
 
+    public void defer(Destination destination, Instant nextAttempt, String reason) {
+        if (destination == Destination.KAFKA && kafkaStatus == DeliveryStatus.PENDING) {
+            nextKafkaAttemptAt = nextAttempt;
+            kafkaLastError = reason;
+        } else if (destination == Destination.AUDIT && auditStatus == DeliveryStatus.PENDING) {
+            nextAuditAttemptAt = nextAttempt;
+            auditLastError = reason;
+        }
+    }
     // Call from an internal operator workflow after resolving the failure.
     public void resetFailed(Destination destination, Instant now) {
         if (destination == Destination.KAFKA && kafkaStatus == DeliveryStatus.FAILED) {
@@ -139,3 +148,4 @@ public class OutboxEvent {
     public int getKafkaAttempts() { return kafkaAttempts; }
     public int getAuditAttempts() { return auditAttempts; }
 }
+

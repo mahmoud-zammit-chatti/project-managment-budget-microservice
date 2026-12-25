@@ -1,5 +1,7 @@
 package mahmoudrihembaha.budget.expenseservice.outbox;
 
+import io.github.resilience4j.bulkhead.BulkheadFullException;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,11 +35,13 @@ public class OutboxDeliveryWorker {
             try {
                 sender.send(event);
                 event.acknowledge(destination);
+            } catch (CallNotPermittedException | BulkheadFullException exception) {
+                event.defer(destination, Instant.now().plusSeconds(5), exception.getClass().getSimpleName());
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
-                event.recordFailure(destination, now, maxAttempts, "Delivery interrupted");
+                event.recordFailure(destination, Instant.now(), maxAttempts, "Delivery interrupted");
             } catch (Exception exception) {
-                event.recordFailure(destination, now, maxAttempts, exception.getClass().getSimpleName());
+                event.recordFailure(destination, Instant.now(), maxAttempts, exception.getClass().getSimpleName());
             }
         });
     }
@@ -48,3 +52,4 @@ public class OutboxDeliveryWorker {
         repository.lockById(eventId).ifPresent(event -> event.resetFailed(destination, Instant.now()));
     }
 }
+

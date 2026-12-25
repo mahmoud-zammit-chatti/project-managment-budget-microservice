@@ -40,6 +40,17 @@ audit:
   grpc:
     host: ${AUDIT_GRPC_HOST:localhost}
     port: ${AUDIT_GRPC_PORT:9090}
+    deadline-ms: ${AUDIT_GRPC_DEADLINE_MS:3000}
 
 
 
+
+
+  resilience:
+    max-attempts: ${AUDIT_MAX_ATTEMPTS:2}
+    retry-delay-ms: ${AUDIT_RETRY_DELAY_MS:200}
+    window-size: ${AUDIT_WINDOW_SIZE:10}
+    minimum-calls: ${AUDIT_MINIMUM_CALLS:5}
+    failure-rate: ${AUDIT_FAILURE_RATE:50}
+    open-duration-ms: ${AUDIT_OPEN_DURATION_MS:30000}
+    max-concurrent: ${AUDIT_MAX_CONCURRENT:4}
