@@ -2,13 +2,17 @@ spring:
   application:
     name: expense-service
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/expense_service}
-    username: ${DB_USERNAME:postgres}
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/expense_service}
+    username: ${DB_USERNAME:expense_service_user}
     password: ${DB_PASSWORD}
   jpa:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+  data:
+    web:
+      pageable:
+        max-page-size: 100
   flyway:
     enabled: true
   kafka:
@@ -17,14 +21,25 @@ spring:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
       acks: all
+      properties:
+        delivery.timeout.ms: 8000
+        request.timeout.ms: 3000
+        max.block.ms: 5000
     consumer:
       group-id: ${KAFKA_CONSUMER_GROUP:expense-service}
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       enable-auto-commit: false
+    listener:
+      ack-mode: record
+    admin:
+      operation-timeout: 5s
 server:
   port: ${SERVER_PORT:8081}
 audit:
   grpc:
     host: ${AUDIT_GRPC_HOST:localhost}
     port: ${AUDIT_GRPC_PORT:9090}
+
+
+

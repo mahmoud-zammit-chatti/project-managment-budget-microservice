@@ -21,6 +21,7 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
+import mahmoudrihembaha.budget.expenseservice.exception.ExpenseRuleViolation;
 
 @Entity
 @Table(name = "expenses")
@@ -35,6 +36,9 @@ public class Expense {
     @Size(max = 100)
     @Column(name = "employee_id", nullable = false, length = 100)
     private String employeeId;
+
+    @Column(name = "project_id")
+    private UUID projectId;
 
     @NotBlank
     @Size(max = 200)
@@ -97,8 +101,9 @@ public class Expense {
     protected Expense() {
     }
 
-    public Expense(String employeeId, String title, String reason,
+    public Expense(UUID projectId, String employeeId, String title, String reason,
                    BigDecimal requestedAmount, String currency) {
+        this.projectId = java.util.Objects.requireNonNull(projectId, "projectId");
         this.employeeId = employeeId;
         this.title = title;
         this.reason = reason;
@@ -118,7 +123,83 @@ public class Expense {
         updatedAt = Instant.now();
     }
 
+    public void recordApproval() {
+        if (status == ExpenseStatus.PENDING_DECISION) {
+            status = ExpenseStatus.APPROVED;
+        } else if (status == ExpenseStatus.REJECTED) {
+            throw new ExpenseRuleViolation("A rejected expense cannot be approved.");
+        }
+        // A later lifecycle state already includes the approval.
+    }
+
+    public void recordRejection() {
+        if (status == ExpenseStatus.REJECTED) {
+            return;
+        }
+        if (status != ExpenseStatus.PENDING_DECISION) {
+            throw new ExpenseRuleViolation("The expense cannot be rejected in its current state.");
+        }
+        status = ExpenseStatus.REJECTED;
+    }
+
+    public void recordExpiration(UUID id) {
+        requireAllocation(id);
+        if (status == ExpenseStatus.ALLOCATED || status == ExpenseStatus.IN_PROGRESS) {
+            status = ExpenseStatus.EXPIRED;
+        } else if (status != ExpenseStatus.EXPIRED && status != ExpenseStatus.FINALIZED) {
+            throw new ExpenseRuleViolation("The allocation cannot expire in its current state.");
+        }
+    }
+
+    public void requireAllocation(UUID id) {
+        if (id == null || !id.equals(allocationId)) {
+            throw new ExpenseRuleViolation("The allocation does not match this expense.");
+        }
+    }
+    public void recordAllocation(UUID id, BigDecimal amount, Instant deadline) {
+        if (status != ExpenseStatus.PENDING_DECISION && status != ExpenseStatus.APPROVED) {
+            throw new ExpenseRuleViolation("An allocation cannot be applied in the current state.");
+        }
+        if (id == null || deadline == null || !isValidAmount(amount) || amount.signum() <= 0) {
+            throw new ExpenseRuleViolation("Allocation details are invalid.");
+        }
+        allocationId = id;
+        allocatedAmount = amount;
+        allocationDeadline = deadline;
+        status = ExpenseStatus.ALLOCATED;
+    }
+
+    public void updateSpending(BigDecimal amount, Instant now) {
+        validateSpending(amount, now);
+        spentAmount = amount;
+        status = ExpenseStatus.IN_PROGRESS;
+    }
+
+    public void finalizeSpending(BigDecimal amount, Instant now) {
+        validateSpending(amount, now);
+        spentAmount = amount;
+        finalAmount = amount;
+        status = ExpenseStatus.FINALIZED;
+    }
+
+    private void validateSpending(BigDecimal amount, Instant now) {
+        if (status != ExpenseStatus.ALLOCATED && status != ExpenseStatus.IN_PROGRESS) {
+            throw new ExpenseRuleViolation("Spending requires an active allocation.");
+        }
+        if (allocationDeadline == null || !now.isBefore(allocationDeadline)) {
+            throw new ExpenseRuleViolation("The allocation deadline has passed.");
+        }
+        if (!isValidAmount(amount) || allocatedAmount == null || amount.compareTo(allocatedAmount) > 0) {
+            throw new ExpenseRuleViolation("Spending must be nonnegative and within the approved allocation.");
+        }
+    }
+
+    private static boolean isValidAmount(BigDecimal amount) {
+        return amount != null && amount.signum() >= 0
+            && amount.scale() <= 3 && amount.precision() - amount.scale() <= 16;
+    }
     public UUID getRequestId() { return requestId; }
+    public UUID getProjectId() { return projectId; }
     public String getEmployeeId() { return employeeId; }
     public String getTitle() { return title; }
     public String getReason() { return reason; }
@@ -134,3 +215,6 @@ public class Expense {
     public Instant getUpdatedAt() { return updatedAt; }
     public Long getVersion() { return version; }
 }
+
+
+

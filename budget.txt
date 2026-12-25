@@ -1,0 +1,19 @@
+for the microservice project : 
+- extensionable deadline 
+
+Service Docker		Base			Port Windows
+expense-service-db	expense_service		5433
+decision-service-db	decision_service	5434
+audit-service-db	audit_service		5435
+
+⚠️ le tableau epense est troo long applique les formes normales 
+
+juste fazet el docker 
+# Arrêter PostgreSQL
+docker compose stop expense-service-db
+
+# Redémarrer
+docker compose up -d expense-service-db
+
+# Voir les conteneurs
+docker compose ps
