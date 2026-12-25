@@ -1,0 +1,110 @@
+package mahmoudrihem.budget.decisionservice.expense;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import mahmoudrihem.budget.decisionservice.domain.Allocation;
+import mahmoudrihem.budget.decisionservice.domain.OutboxEvent;
+import mahmoudrihem.budget.decisionservice.domain.Review;
+import mahmoudrihem.budget.decisionservice.repository.OutboxEventRepository;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.UUID;
+
+@Component
+public class ExpenseAllocationOutboxPublisher {
+    public static final String ALLOCATION_EXPIRED_EVENT_TYPE = "expense.allocation.expired.v1";
+    public static final String SPENDING_UPDATE_REJECTED_EVENT_TYPE = "expense.allocation.spending-update.rejected.v1";
+    public static final String FINAL_AMOUNT_APPROVED_EVENT_TYPE = "expense.allocation.final-amount.approved.v1";
+    public static final String FINAL_AMOUNT_REJECTED_EVENT_TYPE = "expense.allocation.final-amount.rejected.v1";
+
+    private final OutboxEventRepository outboxEventRepository;
+    private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
+
+    public ExpenseAllocationOutboxPublisher(OutboxEventRepository outboxEventRepository) {
+        this.outboxEventRepository = outboxEventRepository;
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void publishExpired(Allocation allocation, UUID correlationId, Instant occurredAt) {
+        save(event(ALLOCATION_EXPIRED_EVENT_TYPE, allocation, null, "EXPIRED", null, null,
+                allocation.getAmountSpent(), null, null, allocation.getStatus().name(), correlationId, occurredAt));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void publishSpendingUpdateRejected(
+            Allocation allocation, UUID updateEventId, BigDecimal amountSpent,
+            String reasonCode, String reason, UUID correlationId, Instant occurredAt
+    ) {
+        AllocationLifecycleEvent event = new AllocationLifecycleEvent(
+                UUID.randomUUID(), SPENDING_UPDATE_REJECTED_EVENT_TYPE, 1,
+                allocation.getOriginalRequestId(), updateEventId, allocation.getId(), allocation.getEmployeeId(),
+                allocation.getCategory().getBudget().getProjectId(), "REJECTED", reasonCode, reason,
+                allocation.getApprovedAmount(), amountSpent, null, null, allocation.getStatus().name(),
+                allocation.getDeadline(), correlationId, occurredAt
+        );
+        save(event);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void publishFinalAmountApproved(Review review, BigDecimal releasedAmount, UUID correlationId, Instant occurredAt) {
+        Allocation allocation = review.getAllocation();
+        save(event(FINAL_AMOUNT_APPROVED_EVENT_TYPE, allocation, review.getRequestId(), "APPROVED",
+                "FINAL_AMOUNT_APPROVED", null, allocation.getAmountSpent(), review.getRequestedAmount(),
+                releasedAmount, allocation.getStatus().name(), correlationId, occurredAt));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void publishFinalAmountRejected(
+            Review review, String reason, UUID correlationId, Instant occurredAt
+    ) {
+        Allocation allocation = review.getAllocation();
+        publishFinalAmountRejected(allocation, review.getRequestId(), review.getRequestedAmount(),
+                "FINAL_AMOUNT_REJECTED", reason, correlationId, occurredAt);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void publishFinalAmountRejected(
+            Allocation allocation, UUID submissionId, BigDecimal finalAmount,
+            String reasonCode, String reason, UUID correlationId, Instant occurredAt
+    ) {
+        save(event(FINAL_AMOUNT_REJECTED_EVENT_TYPE, allocation, submissionId, "REJECTED", reasonCode,
+                reason, allocation.getAmountSpent(), finalAmount, null, allocation.getStatus().name(),
+                correlationId, occurredAt));
+    }
+
+    private AllocationLifecycleEvent event(
+            String eventType, Allocation allocation, UUID submissionId, String outcome,
+            String reasonCode, String reason, BigDecimal amountSpent, BigDecimal finalAmount,
+            BigDecimal releasedAmount, String status, UUID correlationId, Instant occurredAt
+    ) {
+        return new AllocationLifecycleEvent(
+                UUID.randomUUID(), eventType, 1, allocation.getOriginalRequestId(), submissionId,
+                allocation.getId(), allocation.getEmployeeId(), allocation.getCategory().getBudget().getProjectId(),
+                outcome, reasonCode, reason, allocation.getApprovedAmount(), amountSpent, finalAmount,
+                releasedAmount, status, allocation.getDeadline(), correlationId, occurredAt
+        );
+    }
+
+    private void save(AllocationLifecycleEvent event) {
+        OutboxEvent outboxEvent = new OutboxEvent();
+        outboxEvent.setId(event.eventId());
+        outboxEvent.setEventType(event.eventType());
+        outboxEvent.setAggregateId(event.requestId());
+        outboxEvent.setPayload(serialize(event));
+        outboxEvent.setCreatedAt(event.occurredAt());
+        outboxEventRepository.save(outboxEvent);
+    }
+
+    private String serialize(AllocationLifecycleEvent event) {
+        try {
+            return objectMapper.writeValueAsString(event);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Could not serialize allocation event " + event.eventId(), exception);
+        }
+    }
+}

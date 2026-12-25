@@ -15,7 +15,9 @@ import java.util.UUID;
 public interface ReviewRepository extends JpaRepository<Review, UUID> {
     Optional<Review> findByRequestId(UUID requestId);
     List<Review> findByAllocationIdAndType(UUID allocationId, ReviewType type);
+    List<Review> findByAllocation_IdAndType(UUID allocationId, ReviewType type);
     List<Review> findByProjectIdInAndTypeOrderByCreatedAtAsc(Collection<UUID> projectIds, ReviewType type);
+    boolean existsByAllocation_IdAndType(UUID allocationId, ReviewType type);
     boolean existsByBudget_Id(UUID budgetId);
     boolean existsByCategory_Id(UUID categoryId);
 

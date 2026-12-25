@@ -17,6 +17,9 @@ public class BudgetException extends RuntimeException {
         CATEGORY_NOT_IN_BUDGET,
         CATEGORY_CAPACITY_INSUFFICIENT,
         REVIEW_NOT_FOUND,
+        ALLOCATION_NOT_FOUND,
+        ALLOCATION_NOT_OPEN,
+        FINAL_SPENDING_ALREADY_PENDING,
         SELF_APPROVAL,
         INVALID_AMOUNT,
         INVALID_CURRENCY

@@ -19,6 +19,8 @@ public class OutboxEvent {
     private String eventType;
     @Column(name = "aggregate_id", nullable = false)
     private UUID aggregateId;
+    @Column(name = "outbox_sequence", nullable = false, insertable = false, updatable = false)
+    private Long outboxSequence;
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false, columnDefinition = "jsonb")
     private String payload;

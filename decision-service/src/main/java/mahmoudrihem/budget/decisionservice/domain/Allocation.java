@@ -26,6 +26,8 @@ public class Allocation {
     private BigDecimal approvedAmount;
     @Column(name = "final_spent_amount", precision = 19, scale = 4)
     private BigDecimal finalSpentAmount;
+    @Column(name = "amount_spent", nullable = false, precision = 19, scale = 4)
+    private BigDecimal amountSpent = BigDecimal.ZERO;
     @Column(nullable = false)
     private Instant deadline;
     @Column(name = "completed_at")

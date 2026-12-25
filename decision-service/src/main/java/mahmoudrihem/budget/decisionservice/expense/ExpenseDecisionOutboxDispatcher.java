@@ -14,7 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -44,12 +46,19 @@ public class ExpenseDecisionOutboxDispatcher {
 
     @Transactional
     public void publishBatch() {
-        List<OutboxEvent> events = new java.util.ArrayList<>();
-        events.addAll(outboxEventRepository.lockUnpublishedByEventType(
-                ExpenseDecisionOutboxPublisher.EVENT_TYPE, PageRequest.of(0, batchSize)));
-        events.addAll(outboxEventRepository.lockUnpublishedByEventType(
-                ExpenseDecisionOutboxPublisher.APPROVED_EVENT_TYPE, PageRequest.of(0, batchSize)));
+        List<OutboxEvent> events = outboxEventRepository.lockUnpublishedByEventTypes(List.of(
+                ExpenseDecisionOutboxPublisher.EVENT_TYPE,
+                ExpenseDecisionOutboxPublisher.APPROVED_EVENT_TYPE,
+                ExpenseAllocationOutboxPublisher.ALLOCATION_EXPIRED_EVENT_TYPE,
+                ExpenseAllocationOutboxPublisher.SPENDING_UPDATE_REJECTED_EVENT_TYPE,
+                ExpenseAllocationOutboxPublisher.FINAL_AMOUNT_APPROVED_EVENT_TYPE,
+                ExpenseAllocationOutboxPublisher.FINAL_AMOUNT_REJECTED_EVENT_TYPE
+        ), PageRequest.of(0, batchSize));
+        Set<java.util.UUID> blockedAggregates = new HashSet<>();
         for (OutboxEvent event : events) {
+            if (blockedAggregates.contains(event.getAggregateId())) {
+                continue;
+            }
             event.setAttempts(event.getAttempts() + 1);
             event.setLastAttemptAt(Instant.now());
             try {
@@ -64,10 +73,12 @@ public class ExpenseDecisionOutboxDispatcher {
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 recordFailure(event, exception);
+                blockedAggregates.add(event.getAggregateId());
                 logger.warn("Interrupted while publishing Decision outcome {}", event.getId(), exception);
                 break;
             } catch (Exception exception) {
                 recordFailure(event, exception);
+                blockedAggregates.add(event.getAggregateId());
                 logger.warn("Could not publish Decision outcome {}", event.getId(), exception);
             }
         }

@@ -13,6 +13,8 @@ import mahmoudrihem.budget.decisionservice.service.dto.ApproveReviewRequest;
 import mahmoudrihem.budget.decisionservice.service.dto.BudgetAccessContext;
 import mahmoudrihem.budget.decisionservice.service.dto.BudgetRole;
 import mahmoudrihem.budget.decisionservice.service.dto.RejectReviewRequest;
+import mahmoudrihem.budget.decisionservice.service.dto.FinalSpendingDecisionView;
+import mahmoudrihem.budget.decisionservice.service.dto.FinalSpendingReviewView;
 import mahmoudrihem.budget.decisionservice.service.dto.ReviewDecisionView;
 import mahmoudrihem.budget.decisionservice.service.dto.ReviewView;
 import org.springframework.http.ResponseEntity;
@@ -73,6 +75,40 @@ public class ReviewController {
                 reviewId, accessContext(actorId, role, assignedProjectIds, correlationId)));
     }
 
+    @GetMapping("/final-spending")
+    @Operation(summary = "List final-spending reviews", description = "Lists employee-submitted final amounts that await manager approval or rejection.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Final-spending reviews returned", content = @Content(array = @ArraySchema(schema = @Schema(implementation = FinalSpendingReviewView.class)))),
+            @ApiResponse(responseCode = "403", description = "Caller is not a project-assigned manager or administrator")
+    })
+    public ResponseEntity<List<FinalSpendingReviewView>> listPendingFinalSpendingReviews(
+            @RequestHeader("X-Actor-Id") UUID actorId,
+            @RequestHeader("X-Actor-Role") BudgetRole role,
+            @RequestHeader(name = "X-Assigned-Project-Ids", required = false, defaultValue = "") String assignedProjectIds,
+            @RequestHeader(name = "X-Correlation-Id", required = false) UUID correlationId
+    ) {
+        return ResponseEntity.ok(reviewService.listPendingFinalSpendingReviews(
+                accessContext(actorId, role, assignedProjectIds, correlationId)));
+    }
+
+    @GetMapping("/final-spending/{reviewId}")
+    @Operation(summary = "Get a final-spending review", description = "Returns the submitted final amount and its allocation details for an assigned manager.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Final-spending review returned", content = @Content(schema = @Schema(implementation = FinalSpendingReviewView.class))),
+            @ApiResponse(responseCode = "403", description = "Caller is not assigned to the review's project"),
+            @ApiResponse(responseCode = "404", description = "Final-spending review not found")
+    })
+    public ResponseEntity<FinalSpendingReviewView> getPendingFinalSpendingReview(
+            @PathVariable UUID reviewId,
+            @RequestHeader("X-Actor-Id") UUID actorId,
+            @RequestHeader("X-Actor-Role") BudgetRole role,
+            @RequestHeader(name = "X-Assigned-Project-Ids", required = false, defaultValue = "") String assignedProjectIds,
+            @RequestHeader(name = "X-Correlation-Id", required = false) UUID correlationId
+    ) {
+        return ResponseEntity.ok(reviewService.getPendingFinalSpendingReview(
+                reviewId, accessContext(actorId, role, assignedProjectIds, correlationId)));
+    }
+
     @PostMapping("/{reviewId}/approve")
     @Operation(summary = "Approve a pending expense request", description = "Approves the full requested amount, selects an active category, sets a future allocation deadline, and atomically creates an Allocation and Expense decision event.")
     @ApiResponses({
@@ -111,6 +147,45 @@ public class ReviewController {
             @RequestHeader(name = "X-Correlation-Id", required = false) UUID correlationId
     ) {
         return ResponseEntity.ok(reviewService.reject(
+                reviewId, request, accessContext(actorId, role, assignedProjectIds, correlationId)));
+    }
+
+    @PostMapping("/{reviewId}/approve-final-spending")
+    @Operation(summary = "Approve final spending", description = "Approves the employee's submitted final amount, closes early when before the deadline, or marks the allocation expired after its deadline; only the unspent balance is released.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Final amount approved", content = @Content(schema = @Schema(implementation = FinalSpendingDecisionView.class))),
+            @ApiResponse(responseCode = "403", description = "Caller is not assigned or attempted self-approval"),
+            @ApiResponse(responseCode = "404", description = "Final-spending review not found"),
+            @ApiResponse(responseCode = "409", description = "Allocation is no longer open")
+    })
+    public ResponseEntity<FinalSpendingDecisionView> approveFinalSpending(
+            @PathVariable UUID reviewId,
+            @RequestHeader("X-Actor-Id") UUID actorId,
+            @RequestHeader("X-Actor-Role") BudgetRole role,
+            @RequestHeader(name = "X-Assigned-Project-Ids", required = false, defaultValue = "") String assignedProjectIds,
+            @RequestHeader(name = "X-Correlation-Id", required = false) UUID correlationId
+    ) {
+        return ResponseEntity.ok(reviewService.approveFinalSpending(
+                reviewId, accessContext(actorId, role, assignedProjectIds, correlationId)));
+    }
+
+    @PostMapping("/{reviewId}/reject-final-spending")
+    @Operation(summary = "Reject final spending", description = "Requires a reason; the allocation remains open and the employee can submit a corrected final amount.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Final amount rejected", content = @Content(schema = @Schema(implementation = FinalSpendingDecisionView.class))),
+            @ApiResponse(responseCode = "400", description = "A rejection reason is required"),
+            @ApiResponse(responseCode = "403", description = "Caller is not assigned or attempted self-approval"),
+            @ApiResponse(responseCode = "404", description = "Final-spending review not found")
+    })
+    public ResponseEntity<FinalSpendingDecisionView> rejectFinalSpending(
+            @PathVariable UUID reviewId,
+            @Valid @RequestBody RejectReviewRequest request,
+            @RequestHeader("X-Actor-Id") UUID actorId,
+            @RequestHeader("X-Actor-Role") BudgetRole role,
+            @RequestHeader(name = "X-Assigned-Project-Ids", required = false, defaultValue = "") String assignedProjectIds,
+            @RequestHeader(name = "X-Correlation-Id", required = false) UUID correlationId
+    ) {
+        return ResponseEntity.ok(reviewService.rejectFinalSpending(
                 reviewId, request, accessContext(actorId, role, assignedProjectIds, correlationId)));
     }
 

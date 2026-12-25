@@ -6,6 +6,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.data.domain.Pageable;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
@@ -22,4 +23,12 @@ public interface AllocationRepository extends JpaRepository<Allocation, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Allocation a where a.id = :id")
     Optional<Allocation> lockById(@Param("id") UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Allocation a where a.originalRequestId = :requestId")
+    Optional<Allocation> lockByOriginalRequestId(@Param("requestId") UUID requestId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select a from Allocation a where a.status = mahmoudrihem.budget.decisionservice.domain.AllocationStatus.ACTIVE and a.deadline <= :now order by a.deadline, a.id")
+    List<Allocation> lockDueActiveAllocations(@Param("now") java.time.Instant now, Pageable pageable);
 }

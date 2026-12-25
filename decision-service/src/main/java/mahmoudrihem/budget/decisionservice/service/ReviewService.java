@@ -9,6 +9,7 @@ import mahmoudrihem.budget.decisionservice.domain.CurrencyPrecision;
 import mahmoudrihem.budget.decisionservice.domain.Review;
 import mahmoudrihem.budget.decisionservice.domain.ReviewType;
 import mahmoudrihem.budget.decisionservice.expense.ExpenseDecisionOutboxPublisher;
+import mahmoudrihem.budget.decisionservice.expense.ExpenseAllocationOutboxPublisher;
 import mahmoudrihem.budget.decisionservice.repository.AllocationRepository;
 import mahmoudrihem.budget.decisionservice.repository.CategoryRepository;
 import mahmoudrihem.budget.decisionservice.repository.ReviewRepository;
@@ -18,6 +19,8 @@ import mahmoudrihem.budget.decisionservice.service.dto.BudgetRole;
 import mahmoudrihem.budget.decisionservice.service.dto.RejectReviewRequest;
 import mahmoudrihem.budget.decisionservice.service.dto.ReviewDecisionView;
 import mahmoudrihem.budget.decisionservice.service.dto.ReviewView;
+import mahmoudrihem.budget.decisionservice.service.dto.FinalSpendingDecisionView;
+import mahmoudrihem.budget.decisionservice.service.dto.FinalSpendingReviewView;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,6 +36,7 @@ public class ReviewService {
     private final CategoryRepository categoryRepository;
     private final AllocationRepository allocationRepository;
     private final ExpenseDecisionOutboxPublisher decisionOutboxPublisher;
+    private final ExpenseAllocationOutboxPublisher allocationOutboxPublisher;
     private final BudgetAuditPublisher auditPublisher;
 
     public ReviewService(
@@ -40,12 +44,14 @@ public class ReviewService {
             CategoryRepository categoryRepository,
             AllocationRepository allocationRepository,
             ExpenseDecisionOutboxPublisher decisionOutboxPublisher,
+            ExpenseAllocationOutboxPublisher allocationOutboxPublisher,
             BudgetAuditPublisher auditPublisher
     ) {
         this.reviewRepository = reviewRepository;
         this.categoryRepository = categoryRepository;
         this.allocationRepository = allocationRepository;
         this.decisionOutboxPublisher = decisionOutboxPublisher;
+        this.allocationOutboxPublisher = allocationOutboxPublisher;
         this.auditPublisher = auditPublisher;
     }
 
@@ -71,6 +77,104 @@ public class ReviewService {
         authorizeProject(actor, review.getProjectId());
         auditPublisher.publish(reviewAudit("EXPENSE_REVIEW_READ", review, actor, Map.of()));
         return toView(review);
+    }
+
+    @Transactional
+    public List<FinalSpendingReviewView> listPendingFinalSpendingReviews(BudgetAccessContext actor) {
+        requireManager(actor);
+        List<Review> reviews = actor.assignedProjectIds().isEmpty()
+                ? List.of()
+                : reviewRepository.findByProjectIdInAndTypeOrderByCreatedAtAsc(
+                        actor.assignedProjectIds(), ReviewType.FINAL_SPENDING);
+        List<FinalSpendingReviewView> views = reviews.stream().map(ReviewService::toFinalSpendingView).toList();
+        auditPublisher.publish(new BudgetAuditRecord(
+                UUID.randomUUID(), "FINAL_SPENDING_REVIEW_COLLECTION", "", "FINAL_SPENDING_REVIEWS_LISTED", null,
+                actor.actorId(), actor.role(), Instant.now(), actor.correlationId(),
+                Map.of("reviewCount", Integer.toString(views.size()))
+        ));
+        return views;
+    }
+
+    @Transactional
+    public FinalSpendingReviewView getPendingFinalSpendingReview(UUID reviewId, BudgetAccessContext actor) {
+        Review review = lockFinalSpendingReview(reviewId);
+        authorizeProject(actor, review.getProjectId());
+        auditPublisher.publish(reviewAudit("FINAL_SPENDING_REVIEW_READ", review, actor, Map.of()));
+        return toFinalSpendingView(review);
+    }
+
+    @Transactional
+    public FinalSpendingDecisionView approveFinalSpending(UUID reviewId, BudgetAccessContext actor) {
+        Review review = lockFinalSpendingReview(reviewId);
+        authorizeProject(actor, review.getProjectId());
+        preventSelfApproval(review, actor);
+        Allocation allocation = allocationRepository.lockById(review.getAllocation().getId())
+                .orElseThrow(() -> new BudgetException(BudgetException.Code.ALLOCATION_NOT_FOUND,
+                        "Allocation not found for final spending review"));
+        if (allocation.getCompletedAt() != null || !CurrencyPrecision.isValid(
+                allocation.getCategory().getBudget().getCurrency(), review.getRequestedAmount())
+                || review.getRequestedAmount().compareTo(allocation.getApprovedAmount()) > 0) {
+            throw new BudgetException(BudgetException.Code.ALLOCATION_NOT_OPEN,
+                    "The allocation cannot be settled with this final amount");
+        }
+
+        Instant now = Instant.now();
+        BigDecimal releasedAmount = allocation.getApprovedAmount().subtract(review.getRequestedAmount());
+        allocation.setFinalSpentAmount(review.getRequestedAmount());
+        allocation.setAmountSpent(review.getRequestedAmount());
+        allocation.setCompletedAt(now);
+        allocation.setStatus(allocation.getDeadline().isAfter(now) ? AllocationStatus.CLOSED : AllocationStatus.EXPIRED);
+        allocation.setUpdatedAt(now);
+        allocationOutboxPublisher.publishFinalAmountApproved(review, releasedAmount, actor.correlationId(), now);
+        auditPublisher.publish(reviewAudit("FINAL_SPENDING_APPROVED", review, actor, Map.of(
+                "allocationId", allocation.getId().toString(),
+                "finalSpentAmount", review.getRequestedAmount().toPlainString(),
+                "releasedAmount", releasedAmount.toPlainString(),
+                "allocationStatus", allocation.getStatus().name()
+        )));
+        auditPublisher.publish(allocationAudit("ALLOCATION_FINAL_SPENDING_APPROVED", allocation, actor, now, Map.of(
+                "finalSpentAmount", review.getRequestedAmount().toPlainString(),
+                "releasedAmount", releasedAmount.toPlainString(),
+                "status", allocation.getStatus().name()
+        )));
+        reviewRepository.delete(review);
+        return new FinalSpendingDecisionView("APPROVED", review.getOriginalRequestId(), allocation.getId(),
+                review.getRequestedAmount(), releasedAmount, allocation.getStatus(), now, null);
+    }
+
+    @Transactional
+    public FinalSpendingDecisionView rejectFinalSpending(
+            UUID reviewId, RejectReviewRequest request, BudgetAccessContext actor
+    ) {
+        if (request == null || request.reason() == null || request.reason().isBlank()
+                || request.reason().length() > 2000) {
+            throw invalidRequest("A rejection reason between 1 and 2000 characters is required");
+        }
+        Review review = lockFinalSpendingReview(reviewId);
+        authorizeProject(actor, review.getProjectId());
+        preventSelfApproval(review, actor);
+        Allocation allocation = allocationRepository.lockById(review.getAllocation().getId())
+                .orElseThrow(() -> new BudgetException(BudgetException.Code.ALLOCATION_NOT_FOUND,
+                        "Allocation not found for final spending review"));
+        if (allocation.getCompletedAt() != null) {
+            throw new BudgetException(BudgetException.Code.ALLOCATION_NOT_OPEN,
+                    "The allocation has already been completed");
+        }
+
+        Instant now = Instant.now();
+        String reason = request.reason().strip();
+        allocation.setStatus(allocation.getDeadline().isAfter(now)
+                ? AllocationStatus.ACTIVE : AllocationStatus.AWAITING_FINAL_AMOUNT);
+        allocation.setUpdatedAt(now);
+        allocationOutboxPublisher.publishFinalAmountRejected(review, reason, actor.correlationId(), now);
+        auditPublisher.publish(reviewAudit("FINAL_SPENDING_REJECTED", review, actor, Map.of("reason", reason)));
+        auditPublisher.publish(allocationAudit("ALLOCATION_FINAL_SPENDING_REJECTED", allocation, actor, now, Map.of(
+                "reason", reason,
+                "status", allocation.getStatus().name()
+        )));
+        reviewRepository.delete(review);
+        return new FinalSpendingDecisionView("REJECTED", review.getOriginalRequestId(), allocation.getId(),
+                review.getRequestedAmount(), BigDecimal.ZERO, allocation.getStatus(), null, "FINAL_AMOUNT_REJECTED");
     }
 
     @Transactional
@@ -194,6 +298,20 @@ public class ReviewService {
         return review;
     }
 
+    private Review lockFinalSpendingReview(UUID reviewId) {
+        if (reviewId == null) {
+            throw invalidRequest("A review ID is required");
+        }
+        Review review = reviewRepository.lockById(reviewId)
+                .orElseThrow(() -> new BudgetException(BudgetException.Code.REVIEW_NOT_FOUND,
+                        "Pending final spending review not found: " + reviewId));
+        if (review.getType() != ReviewType.FINAL_SPENDING) {
+            throw new BudgetException(BudgetException.Code.REVIEW_NOT_FOUND,
+                    "Pending final spending review not found: " + reviewId);
+        }
+        return review;
+    }
+
     private static void preventSelfApproval(Review review, BudgetAccessContext actor) {
         if (review.getEmployeeId().equals(actor.actorId())) {
             throw new BudgetException(BudgetException.Code.SELF_APPROVAL,
@@ -225,6 +343,16 @@ public class ReviewService {
         );
     }
 
+    private static BudgetAuditRecord allocationAudit(
+            String action, Allocation allocation, BudgetAccessContext actor, Instant now, Map<String, String> details
+    ) {
+        return new BudgetAuditRecord(
+                UUID.randomUUID(), "ALLOCATION", allocation.getId().toString(), action,
+                allocation.getCategory().getBudget().getProjectId(), actor.actorId(), actor.role(),
+                now, actor.correlationId(), details
+        );
+    }
+
     private static ReviewView toView(Review review) {
         Category suggestedCategory = review.getSuggestedCategory();
         return new ReviewView(
@@ -233,6 +361,17 @@ public class ReviewService {
                 suggestedCategory == null ? null : suggestedCategory.getId(),
                 suggestedCategory == null ? null : suggestedCategory.getName(), review.getSuggestionConfidence(),
                 review.getSuggestionModelVersion(), review.getSuggestionExplanation(), review.getCreatedAt()
+        );
+    }
+
+    private static FinalSpendingReviewView toFinalSpendingView(Review review) {
+        Allocation allocation = review.getAllocation();
+        Category category = allocation.getCategory();
+        return new FinalSpendingReviewView(
+                review.getId(), review.getRequestId(), review.getOriginalRequestId(), allocation.getId(),
+                review.getEmployeeId(), review.getProjectId(), category.getId(), category.getName(),
+                allocation.getApprovedAmount(), allocation.getAmountSpent(), review.getRequestedAmount(),
+                review.getBudget().getCurrency(), allocation.getDeadline(), review.getCreatedAt()
         );
     }
 

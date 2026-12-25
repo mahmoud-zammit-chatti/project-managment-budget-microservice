@@ -155,8 +155,8 @@ class ExpenseSubmissionIntakeTests {
 
         List<OutboxEvent> auditEvents = outboxEventRepository.lockUnpublished(org.springframework.data.domain.PageRequest.of(0, 100));
         assertTrue(auditEvents.stream().allMatch(outbox -> "audit.entity-action.v1".equals(outbox.getEventType())));
-        assertTrue(outboxEventRepository.lockUnpublishedByEventType(
-                "expense.request.rejected.v1", org.springframework.data.domain.PageRequest.of(0, 100)
+        assertTrue(outboxEventRepository.lockUnpublishedByEventTypes(
+                List.of("expense.request.rejected.v1"), org.springframework.data.domain.PageRequest.of(0, 100)
         ).stream().allMatch(outbox -> "expense.request.rejected.v1".equals(outbox.getEventType())));
     }
 
