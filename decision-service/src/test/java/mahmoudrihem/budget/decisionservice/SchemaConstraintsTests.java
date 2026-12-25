@@ -12,7 +12,11 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
-@SpringBootTest(properties = "decision-service.audit.kafka.publisher-enabled=false")
+@SpringBootTest(properties = {
+        "decision-service.audit.kafka.publisher-enabled=false",
+        "decision-service.expense.kafka.consumer-enabled=false",
+        "decision-service.expense.kafka.publisher-enabled=false"
+})
 @Transactional
 class SchemaConstraintsTests {
     @Autowired

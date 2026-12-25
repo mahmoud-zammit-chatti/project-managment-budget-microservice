@@ -59,7 +59,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@SpringBootTest(properties = "decision-service.audit.kafka.publisher-enabled=false")
+@SpringBootTest(properties = {
+        "decision-service.audit.kafka.publisher-enabled=false",
+        "decision-service.expense.kafka.consumer-enabled=false",
+        "decision-service.expense.kafka.publisher-enabled=false"
+})
 @AutoConfigureMockMvc
 @Import(BudgetServiceTests.TestAuditConfiguration.class)
 class BudgetServiceTests {

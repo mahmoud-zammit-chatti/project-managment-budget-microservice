@@ -7,6 +7,11 @@ spring:
     password: ${DECISION_DB_PASSWORD}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9094}
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -22,6 +27,17 @@ decision-service:
       poll-interval-ms: ${AUDIT_KAFKA_POLL_INTERVAL_MS:1000}
       batch-size: ${AUDIT_KAFKA_BATCH_SIZE:20}
       publish-timeout-ms: ${AUDIT_KAFKA_PUBLISH_TIMEOUT_MS:5000}
+  expense:
+    kafka:
+      submission-topic: ${EXPENSE_SUBMISSION_TOPIC:expense.request.submitted.v1}
+      dead-letter-topic: ${EXPENSE_SUBMISSION_DLT_TOPIC:expense.request.submitted.v1.dlq}
+      decision-topic: ${EXPENSE_DECISION_TOPIC:expense.decisions.v1}
+      consumer-group: ${EXPENSE_SUBMISSION_CONSUMER_GROUP:decision-service}
+      consumer-enabled: ${EXPENSE_SUBMISSION_CONSUMER_ENABLED:true}
+      publisher-enabled: ${EXPENSE_DECISION_PUBLISHER_ENABLED:true}
+      poll-interval-ms: ${EXPENSE_OUTBOX_POLL_INTERVAL_MS:1000}
+      batch-size: ${EXPENSE_OUTBOX_BATCH_SIZE:20}
+      publish-timeout-ms: ${EXPENSE_OUTBOX_PUBLISH_TIMEOUT_MS:5000}
   ai:
     grpc:
       host: ${AI_GRPC_HOST:localhost}

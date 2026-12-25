@@ -11,6 +11,10 @@ import java.util.UUID;
 
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select e from OutboxEvent e where e.publishedAt is null order by e.createdAt, e.id")
+    @Query("select e from OutboxEvent e where e.publishedAt is null and e.eventType = 'audit.entity-action.v1' order by e.createdAt, e.id")
     List<OutboxEvent> lockUnpublished(Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select e from OutboxEvent e where e.publishedAt is null and e.eventType = :eventType order by e.createdAt, e.id")
+    List<OutboxEvent> lockUnpublishedByEventType(String eventType, Pageable pageable);
 }

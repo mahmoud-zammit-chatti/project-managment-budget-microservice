@@ -32,4 +32,32 @@ Routes are `POST/GET /api/v1/budgets/{budgetId}/categories`, `GET/PUT /api/v1/ca
 
 Creating or increasing a category limit consumes unassigned project budget. A category limit cannot be lowered below active allocation reservations plus finalized spending. Archiving is allowed only after category-linked reviews and allocations are resolved; it preserves finalized spending as the archived limit and returns the unused amount to the project's unassigned budget. Reactivation requires a positive `newAvailableAmount`; that amount is added to historical finalized spending to form the new category limit. Currency precision follows the budget currency.
 
-Expense–Decision workflow events also use Kafka and are keyed by the original expense request ID; their consumers/producers, allocation transitions, and inbox processing are not part of this slice yet. Decision Service’s outbound AI boundary is gRPC, defined in `src/main/proto/ai_service.proto` and implemented by `AiCategoryClient` / `GrpcAiCategoryClient`. The request contains expense title/reason and permitted budget categories; the response carries a suggested category, confidence, model version, and explanation. Configure `AI_GRPC_HOST`, `AI_GRPC_PORT`, `AI_GRPC_PLAINTEXT`, and `AI_GRPC_TIMEOUT_MS`. The AI application and its LLM prompting are outside this Decision Service module, and the client is not yet invoked until the expense-event review workflow is implemented.
+### Expense submission intake
+
+Decision Service consumes initial submissions from `expense.request.submitted.v1` using consumer group `decision-service`. The Kafka record key must be the original Expense request UUID (the event's `requestId`); this key is retained throughout the workflow to preserve per-request ordering within a topic. Payloads are versioned JSON; the required version 1 body is:
+
+```json
+{
+  "eventId": "8b7b9312-1c70-4d85-8ce0-f49725e5a56e",
+  "eventType": "expense.request.submitted.v1",
+  "eventVersion": 1,
+  "requestId": "e2052f05-60df-4ae3-83ae-89f899a3dc91",
+  "employeeId": "a17e1c91-420e-42e5-bf6c-bbdeedc31f1e",
+  "projectId": "7ec7dc71-50e7-437e-9f2a-0b2ca2e8c1f1",
+  "title": "Design-tool subscription",
+  "reason": "Annual team licence",
+  "amount": 400.00,
+  "correlationId": "22222222-2222-4222-8222-222222222222",
+  "occurredAt": "2026-12-25T18:36:00Z"
+}
+```
+
+There is deliberately no `budgetId` or request currency in this contract: Expense sends the external `projectId`, Decision Service resolves that project's single budget, and the budget's currency determines amount precision. Title/reason are used as submission data but are not copied into the local review or audit record. A valid project budget creates a temporary category-unassigned `INITIAL_SUBMISSION` review; the final approval/rejection is not sent until a manager decision. If no budget exists, Decision Service stores the processed request marker and atomically writes a `REJECTED` outcome (`NO_PROJECT_BUDGET`) plus audit record.
+
+Incoming `eventId` values are recorded in `inbox_events`; `processed_requests` permanently deduplicates the business `requestId`, even after temporary review cleanup. A duplicate event is acknowledged without repeating effects; a new event ID for an already processed request is recorded in the inbox and otherwise ignored. Review creation, the processed marker, audit outbox event, and (for missing budgets) the rejection outbox event commit together.
+
+Expense outcomes are published from the shared transactional outbox to `expense.decisions.v1`. The missing-budget outcome uses event type `expense.request.rejected.v1`; its JSON includes `eventId`, `eventType`, `eventVersion`, `requestId`, `employeeId`, `projectId`, `outcome`, `reasonCode`, `reason`, `correlationId`, and `occurredAt`. The Kafka key is `requestId`; headers are `event-type` and `content-type: application/json`. Audit events remain independently routed to `audit.events.v1`; both outbox dispatchers select only their own event type.
+
+Technical consumer failures are retried three times after the initial attempt with exponential delays of 1, 2, and 4 seconds, then sent to `expense.request.submitted.v1.dlq` for manual investigation/replay. The DLT must have at least as many partitions as the submission topic. Configure `EXPENSE_SUBMISSION_TOPIC`, `EXPENSE_SUBMISSION_DLT_TOPIC`, `EXPENSE_DECISION_TOPIC`, `EXPENSE_SUBMISSION_CONSUMER_GROUP`, `EXPENSE_SUBMISSION_CONSUMER_ENABLED`, `EXPENSE_DECISION_PUBLISHER_ENABLED`, and the `EXPENSE_OUTBOX_*` settings. Kafka events continue to be keyed by original request ID; this preserves order only within an individual topic.
+
+Decision Service’s outbound AI boundary is gRPC, defined in `src/main/proto/ai_service.proto` and implemented by `AiCategoryClient` / `GrpcAiCategoryClient`. The request contains expense title/reason and permitted budget categories; the response carries a suggested category, confidence, model version, and explanation. Configure `AI_GRPC_HOST`, `AI_GRPC_PORT`, `AI_GRPC_PLAINTEXT`, and `AI_GRPC_TIMEOUT_MS`. The AI application and its LLM prompting are outside this Decision Service module; the gRPC client is not yet invoked by the initial-submission intake.
