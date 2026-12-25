@@ -14,7 +14,7 @@ Ouvrir http://localhost:8081/swagger-ui.html . Le JSON OpenAPI est disponible à
 
 Dans Swagger, ouvrir une opération, choisir **Try it out**, remplir les champs et cliquer sur **Execute**. Garder un second PowerShell dans expense-service pour les événements simulés.
 
-Sans Decision Service, le script scripts/simulate-decision.ps1 publie les événements sur Kafka. Sans Audit Service, les livraisons Audit restent dans l’Outbox et sont réessayées. L’enregistrement de la demande et la réponse REST restent possibles. Le script est réservé aux essais locaux.
+Sans Decision Service, le script scripts/simulate-decision.ps1 publie les événements sur Kafka. Sans Audit Service, Kafka conserve les événements Audit selon sa politique de rétention. L’enregistrement de la demande et la réponse REST restent possibles. Le script est réservé aux essais locaux.
 
 ## 2. Deux demandes
 
@@ -44,7 +44,7 @@ Pour B :
 }
 ~~~
 
-Chaque réponse HTTP 201 contient un requestId différent et le statut PENDING_DECISION. Chaque création écrit expenses et outbox_events dans la même transaction. Le publisher envoie EXPENSE_CREATED sur expense.request.submitted.v1 et tente RecordEvent vers Audit de façon asynchrone.
+Chaque réponse HTTP 201 contient un requestId différent et le statut PENDING_DECISION. Chaque création écrit expenses et outbox_events dans la même transaction. Le publisher envoie EXPENSE_CREATED sur expense.request.submitted.v1 et sur le topic Audit dédié.
 
 Copier les requestId des réponses dans le second PowerShell :
 
@@ -108,8 +108,8 @@ GET /api/expenses?employeeId=emp-a et employeeId=emp-b permettent de consulter l
 
 Le REST retourne une réponse HTTP au client. Les échanges Decision passent par Kafka et peuvent arriver après la réponse HTTP. La clé Kafka est requestId. Le même eventId doit être conservé lors d’une nouvelle livraison. processed_events déduplique les événements reçus.
 
-Audit reçoit RecordEventRequest par gRPC. Il persiste l’événement puis retourne RECORDED ou ALREADY_RECORDED avec le même event_id. Les événements de réception de décision sont également enregistrés dans l’Outbox locale. Les deux destinations ont des états indépendants.
+Audit consomme le topic dédié et persiste l’événement avec déduplication par eventId. Expense reçoit uniquement l’accusé du broker. Les événements de réception de décision sont également enregistrés dans l’Outbox locale. Les deux destinations ont des états indépendants.
 
 Les événements de différents topics peuvent arriver dans un ordre différent. Attendre le statut attendu avant de passer à l’étape suivante dans cet exercice. La politique complète des déclarations manquantes ou tardives reste à convenir avec Decision Service en phase 8.
 
-Voir [contrats Kafka](kafka-events.md) et [contrat Audit](audit-grpc.md).
+Voir [contrats Kafka](kafka-events.md) et [contrat Audit](audit-kafka.md).

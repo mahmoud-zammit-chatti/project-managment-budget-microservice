@@ -4,6 +4,7 @@ import mahmoudrihembaha.budget.expenseservice.exception.ExpenseRuleViolation;
 import mahmoudrihembaha.budget.expenseservice.kafka.KafkaTopics;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.context.annotation.Bean;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -19,9 +20,9 @@ import java.util.List;
 public class KafkaConfig {
 
     @Bean
-    public KafkaAdmin.NewTopics expenseTopics() {
+    public KafkaAdmin.NewTopics expenseTopics(@Value("${audit.kafka.topic}") String auditTopic) {
         List<String> names = new ArrayList<>(List.of(
-            KafkaTopics.SUBMITTED, KafkaTopics.SPENDING_UPDATED, KafkaTopics.SPENDING_FINALIZED, KafkaTopics.LIFECYCLE
+            KafkaTopics.SUBMITTED, KafkaTopics.SPENDING_UPDATED, KafkaTopics.SPENDING_FINALIZED, KafkaTopics.LIFECYCLE, auditTopic
         ));
         for (String incoming : KafkaTopics.INCOMING) {
             names.add(incoming);
@@ -41,4 +42,3 @@ public class KafkaConfig {
         return handler;
     }
 }
-

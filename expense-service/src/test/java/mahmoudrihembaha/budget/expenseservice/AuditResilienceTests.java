@@ -3,8 +3,9 @@ package mahmoudrihembaha.budget.expenseservice;
 import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
-import io.grpc.Status;
-import mahmoudrihembaha.budget.expenseservice.grpc.AuditResilience;
+import org.apache.kafka.common.errors.TimeoutException;
+import org.apache.kafka.common.errors.SerializationException;
+import mahmoudrihembaha.budget.expenseservice.audit.AuditResilience;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.*;
@@ -19,7 +20,7 @@ class AuditResilienceTests {
         var resilience = resilience(1000, 2);
         var attempts = new AtomicInteger();
         String result = resilience.execute(() -> attempts.incrementAndGet() == 1
-            ? CompletableFuture.failedFuture(Status.UNAVAILABLE.asRuntimeException())
+            ? CompletableFuture.failedFuture(new TimeoutException("Broker unavailable"))
             : CompletableFuture.completedFuture("ok"));
         assertThat(result).isEqualTo("ok");
         assertThat(attempts.get()).isEqualTo(2);
@@ -27,7 +28,7 @@ class AuditResilienceTests {
         attempts.set(0);
         assertThatThrownBy(() -> resilience.execute(() -> {
             attempts.incrementAndGet();
-            return CompletableFuture.failedFuture(Status.INVALID_ARGUMENT.asRuntimeException());
+            return CompletableFuture.failedFuture(new SerializationException("Invalid message"));
         })).isInstanceOf(RuntimeException.class);
         assertThat(attempts.get()).isEqualTo(1);
     }
@@ -37,7 +38,7 @@ class AuditResilienceTests {
         var resilience = resilience(1000, 1);
         for (int i = 0; i < 2; i++) {
             assertThatThrownBy(() -> resilience.execute(() ->
-                CompletableFuture.failedFuture(Status.UNAVAILABLE.asRuntimeException())))
+                CompletableFuture.failedFuture(new TimeoutException("Broker unavailable"))))
                 .isInstanceOf(RuntimeException.class);
         }
         assertThat(resilience.state()).isEqualTo(CircuitBreaker.State.OPEN);

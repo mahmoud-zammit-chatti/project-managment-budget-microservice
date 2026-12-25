@@ -27,7 +27,7 @@ Le premier test utilise H2. Le second active aussi le test PostgreSQL sur `expen
 
 Flyway crée `expenses` avec `V1__create_expenses.sql`. Hibernate valide les correspondances au démarrage. Les champs d’allocation sont des copies locales des données de Decision Service. Les montants utilisent NUMERIC(19,3), les identifiants UUID et la colonne version permet le verrouillage optimiste.
 
-L’adaptateur gRPC Audit est disponible en phase 6. Voir le [guide Docker](../README.md) pour la connexion pgAdmin.
+L’adaptateur Kafka Audit est décrit dans le [contrat Audit](docs/audit-kafka.md). Voir le [guide Docker](../README.md) pour la connexion pgAdmin.
 
 ## API REST — phase 3
 
@@ -72,7 +72,7 @@ La liste exige `employeeId` et retourne uniquement les demandes correspondant à
 
 ## Outbox — phase 4
 
-V3 crée `outbox_events`. Les créations et déclarations de dépenses écrivent leur événement dans la même transaction que la demande. Les états, tentatives et dates de reprise Kafka et Audit sont indépendants. Le publisher appelle les adaptateurs disponibles après validation de la transaction. L’adaptateur Kafka est branché. L’adaptateur Audit est branché au contrat gRPC local.
+V3 crée `outbox_events`. Les créations et déclarations de dépenses écrivent leur événement dans la même transaction que la demande. Les états, tentatives et dates de reprise Kafka et Audit sont indépendants. Le publisher appelle les adaptateurs après validation de la transaction. La destination Audit publie sur un topic Kafka dédié.
 
 Après dix échecs, une destination passe à FAILED. Une reprise interne peut utiliser `OutboxDeliveryWorker.replayFailed` après résolution de la cause. Les événements sont conservés. La livraison peut être répétée après un arrêt entre l’accusé de réception et l’enregistrement local. Les destinataires doivent dédupliquer par eventId.
 
@@ -82,19 +82,19 @@ Depuis Budget, démarrer PostgreSQL et Kafka avec docker compose up -d expense-s
 
 Les contrats et exemples figurent dans [docs/kafka-events.md](docs/kafka-events.md). Decision Service devra utiliser ces contrats pour participer aux échanges.
 
-## Audit gRPC — phase 6
+## Audit Kafka
 
-Le contrat, les paramètres et les règles de déduplication sont décrits dans [docs/audit-grpc.md](docs/audit-grpc.md). Le serveur Audit réel reste à implémenter dans son propre service. Les tests utilisent un serveur gRPC temporaire.
+Le contrat et les règles de déduplication sont décrits dans [docs/audit-kafka.md](docs/audit-kafka.md). Audit Service doit consommer le topic dédié et persister les événements dans sa propre base.
 
 ## Résilience Audit — phase 7
 
-Le client applique un délai gRPC et un TimeLimiter de 3 secondes par tentative. Par défaut, une opération effectue au maximum 2 tentatives courtes, avec 200 ms entre les tentatives. Seules les erreurs transitoires sont réessayées immédiatement.
+Le publisher attend l’accusé Kafka avec un TimeLimiter de 3 secondes par tentative. Par défaut, une opération effectue au maximum 2 tentatives courtes, avec 200 ms entre les tentatives. Seules les erreurs transitoires sont réessayées immédiatement. Cette attente se produit dans le worker Outbox.
 
 Le circuit breaker compte les opérations terminées après leurs reprises. Il ouvre le circuit à 50 % d’échecs après au moins 5 appels, sur une fenêtre de 10. Il autorise ensuite deux appels d’essai après 30 secondes. Le bulkhead limite à 4 les opérations Audit simultanées.
 
 Un refus local du circuit breaker ou du bulkhead reporte la livraison de 5 secondes sans consommer une tentative durable. Les autres échecs sont enregistrés dans l’Outbox. Kafka conserve son propre état de livraison.
 
-Les paramètres sont configurables dans application.yml sous audit.resilience et audit.grpc.deadline-ms. Les variables d’environnement correspondantes commencent par AUDIT_.
+Les paramètres sont configurables dans application.yml sous audit.resilience et audit.kafka.timeout-ms. Les variables d’environnement correspondantes commencent par AUDIT_.
 
 Les tests AuditResilienceTests couvrent les reprises, le délai, l’ouverture et la récupération du circuit, ainsi que la limite de concurrence.
 

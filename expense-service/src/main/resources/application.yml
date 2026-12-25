@@ -37,15 +37,9 @@ spring:
 server:
   port: ${SERVER_PORT:8081}
 audit:
-  grpc:
-    host: ${AUDIT_GRPC_HOST:localhost}
-    port: ${AUDIT_GRPC_PORT:9090}
-    deadline-ms: ${AUDIT_GRPC_DEADLINE_MS:3000}
-
-
-
-
-
+  kafka:
+    topic: ${AUDIT_KAFKA_TOPIC:audit.expense.events.v1}
+    timeout-ms: ${AUDIT_KAFKA_TIMEOUT_MS:3000}
   resilience:
     max-attempts: ${AUDIT_MAX_ATTEMPTS:2}
     retry-delay-ms: ${AUDIT_RETRY_DELAY_MS:200}
