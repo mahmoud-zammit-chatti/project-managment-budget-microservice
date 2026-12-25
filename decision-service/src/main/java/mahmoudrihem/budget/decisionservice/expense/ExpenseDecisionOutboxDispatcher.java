@@ -44,9 +44,11 @@ public class ExpenseDecisionOutboxDispatcher {
 
     @Transactional
     public void publishBatch() {
-        List<OutboxEvent> events = outboxEventRepository.lockUnpublishedByEventType(
-                ExpenseDecisionOutboxPublisher.EVENT_TYPE, PageRequest.of(0, batchSize)
-        );
+        List<OutboxEvent> events = new java.util.ArrayList<>();
+        events.addAll(outboxEventRepository.lockUnpublishedByEventType(
+                ExpenseDecisionOutboxPublisher.EVENT_TYPE, PageRequest.of(0, batchSize)));
+        events.addAll(outboxEventRepository.lockUnpublishedByEventType(
+                ExpenseDecisionOutboxPublisher.APPROVED_EVENT_TYPE, PageRequest.of(0, batchSize)));
         for (OutboxEvent event : events) {
             event.setAttempts(event.getAttempts() + 1);
             event.setLastAttemptAt(Instant.now());

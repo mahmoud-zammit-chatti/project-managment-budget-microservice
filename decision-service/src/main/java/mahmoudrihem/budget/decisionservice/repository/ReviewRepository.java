@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -14,6 +15,7 @@ import java.util.UUID;
 public interface ReviewRepository extends JpaRepository<Review, UUID> {
     Optional<Review> findByRequestId(UUID requestId);
     List<Review> findByAllocationIdAndType(UUID allocationId, ReviewType type);
+    List<Review> findByProjectIdInAndTypeOrderByCreatedAtAsc(Collection<UUID> projectIds, ReviewType type);
     boolean existsByBudget_Id(UUID budgetId);
     boolean existsByCategory_Id(UUID categoryId);
 

@@ -30,6 +30,15 @@ public class Review {
     @JoinColumn(name = "category_id")
     private Category category;
     @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "suggested_category_id")
+    private Category suggestedCategory;
+    @Column(name = "suggestion_confidence")
+    private Double suggestionConfidence;
+    @Column(name = "suggestion_model_version", length = 255)
+    private String suggestionModelVersion;
+    @Column(name = "suggestion_explanation", columnDefinition = "text")
+    private String suggestionExplanation;
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "allocation_id")
     private Allocation allocation;
     @Enumerated(EnumType.STRING)
