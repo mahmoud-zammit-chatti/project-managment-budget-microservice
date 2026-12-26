@@ -1,0 +1,74 @@
+spring:
+  application:
+    name: decision-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5434/decision_service_db}
+    username: ${DECISION_DB_USERNAME}
+    password: ${DECISION_DB_PASSWORD}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+decision-service:
+  audit:
+    kafka:
+      topic: ${AUDIT_KAFKA_TOPIC:audit.events.v1}
+      publisher-enabled: ${AUDIT_KAFKA_PUBLISHER_ENABLED:true}
+      poll-interval-ms: ${AUDIT_KAFKA_POLL_INTERVAL_MS:1000}
+      batch-size: ${AUDIT_KAFKA_BATCH_SIZE:20}
+      publish-timeout-ms: ${AUDIT_KAFKA_PUBLISH_TIMEOUT_MS:5000}
+      retry-initial-delay-ms: ${AUDIT_OUTBOX_RETRY_INITIAL_DELAY_MS:1000}
+      retry-max-delay-ms: ${AUDIT_OUTBOX_RETRY_MAX_DELAY_MS:60000}
+  expense:
+    kafka:
+      submission-topic: ${EXPENSE_SUBMISSION_TOPIC:expense.request.submitted.v1}
+      dead-letter-topic: ${EXPENSE_SUBMISSION_DLT_TOPIC:expense.request.submitted.v1.dlq}
+      allocation-topic: ${EXPENSE_ALLOCATION_TOPIC:expense.allocation-events.v1}
+      allocation-dead-letter-topic: ${EXPENSE_ALLOCATION_DLT_TOPIC:expense.allocation-events.v1.dlq}
+      decision-topic: ${EXPENSE_DECISION_TOPIC:expense.decisions.v1}
+      consumer-group: ${EXPENSE_SUBMISSION_CONSUMER_GROUP:decision-service}
+      consumer-enabled: ${EXPENSE_SUBMISSION_CONSUMER_ENABLED:true}
+      allocation-consumer-group: ${EXPENSE_ALLOCATION_CONSUMER_GROUP:decision-service-allocation}
+      allocation-consumer-enabled: ${EXPENSE_ALLOCATION_CONSUMER_ENABLED:true}
+      publisher-enabled: ${EXPENSE_DECISION_PUBLISHER_ENABLED:true}
+      poll-interval-ms: ${EXPENSE_OUTBOX_POLL_INTERVAL_MS:1000}
+      batch-size: ${EXPENSE_OUTBOX_BATCH_SIZE:20}
+      publish-timeout-ms: ${EXPENSE_OUTBOX_PUBLISH_TIMEOUT_MS:5000}
+      retry-initial-delay-ms: ${EXPENSE_OUTBOX_RETRY_INITIAL_DELAY_MS:1000}
+      retry-max-delay-ms: ${EXPENSE_OUTBOX_RETRY_MAX_DELAY_MS:60000}
+  allocation:
+    deadline:
+      enabled: ${ALLOCATION_DEADLINE_ENABLED:true}
+      poll-interval-ms: ${ALLOCATION_DEADLINE_POLL_INTERVAL_MS:30000}
+  ai:
+    grpc:
+      dispatch-enabled: ${AI_CLASSIFICATION_DISPATCH_ENABLED:true}
+      host: ${AI_GRPC_HOST:localhost}
+      port: ${AI_GRPC_PORT:6566}
+      plaintext: ${AI_GRPC_PLAINTEXT:true}
+      timeout-ms: ${AI_GRPC_TIMEOUT_MS:2000}
+      poll-interval-ms: ${AI_CLASSIFICATION_POLL_INTERVAL_MS:1000}
+      batch-size: ${AI_CLASSIFICATION_BATCH_SIZE:10}
+      max-attempts: ${AI_CLASSIFICATION_MAX_ATTEMPTS:6}
+      retry-initial-delay-ms: ${AI_CLASSIFICATION_RETRY_INITIAL_DELAY_MS:1000}
+      retry-max-delay-ms: ${AI_CLASSIFICATION_RETRY_MAX_DELAY_MS:60000}
+      lease-ms: ${AI_CLASSIFICATION_WORK_LEASE_MS:10000}
+      circuit-breaker:
+        window-size: ${AI_GRPC_CIRCUIT_BREAKER_WINDOW_SIZE:10}
+        minimum-calls: ${AI_GRPC_CIRCUIT_BREAKER_MINIMUM_CALLS:5}
+        failure-rate: ${AI_GRPC_CIRCUIT_BREAKER_FAILURE_RATE:50}
+        open-duration-ms: ${AI_GRPC_CIRCUIT_BREAKER_OPEN_DURATION_MS:30000}
+      bulkhead:
+        max-concurrent-calls: ${AI_GRPC_BULKHEAD_MAX_CONCURRENT_CALLS:2}
+server:
+  port: ${SERVER_PORT:8082}

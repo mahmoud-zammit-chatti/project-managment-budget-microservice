@@ -1,0 +1,19 @@
+{
+  "eventId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "eventType": "audit.entity-action.v1",
+  "eventVersion": 1,
+  "entityType": "EXPENSE_REQUEST",
+  "entityId": "22222222-2222-4222-8222-222222222222",
+  "action": "expense.request.submitted.v1",
+  "projectId": "33333333-3333-4333-8333-333333333333",
+  "actorId": "44444444-4444-4444-8444-444444444444",
+  "actorRole": "EMPLOYEE",
+  "occurredAt": "2026-01-02T03:04:05Z",
+  "correlationId": "22222222-2222-4222-8222-222222222222",
+  "details": {
+    "requestId": "22222222-2222-4222-8222-222222222222",
+    "employeeId": "44444444-4444-4444-8444-444444444444",
+    "amount": "125.50",
+    "currency": "USD"
+  }
+}

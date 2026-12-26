@@ -1,0 +1,1 @@
+ALTER TABLE ai_classification_work ALTER COLUMN next_attempt_at DROP NOT NULL;

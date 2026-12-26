@@ -1,0 +1,19 @@
+{
+  "eventId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "eventType": "expense.request.approved.v1",
+  "eventVersion": 1,
+  "requestId": "22222222-2222-4222-8222-222222222222",
+  "employeeId": "44444444-4444-4444-8444-444444444444",
+  "projectId": "33333333-3333-4333-8333-333333333333",
+  "outcome": "APPROVED",
+  "reasonCode": null,
+  "reason": null,
+  "categoryId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+  "allocationId": "55555555-5555-4555-8555-555555555555",
+  "approvedAmount": 100.00,
+  "currency": "USD",
+  "deadline": "2026-02-01T00:00:00Z",
+  "correlationId": "22222222-2222-4222-8222-222222222222",
+  "occurredAt": "2026-01-02T03:04:05Z",
+  "actorId": "77777777-7777-4777-8777-777777777777"
+}

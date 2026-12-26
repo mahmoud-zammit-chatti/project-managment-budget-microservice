@@ -1,0 +1,44 @@
+decision-service:
+  audit:
+    kafka:
+      topic: audit.events.v1
+      publisher-enabled: false
+      poll-interval-ms: 1000
+      batch-size: 20
+      publish-timeout-ms: 5000
+      retry-initial-delay-ms: 1000
+      retry-max-delay-ms: 60000
+  expense:
+    kafka:
+      submission-topic: expense.request.submitted.v1
+      dead-letter-topic: expense.request.submitted.v1.dlq
+      allocation-topic: expense.allocation-events.v1
+      allocation-dead-letter-topic: expense.allocation-events.v1.dlq
+      decision-topic: expense.decisions.v1
+      consumer-group: decision-service-test
+      consumer-enabled: false
+      allocation-consumer-group: decision-service-allocation-test
+      allocation-consumer-enabled: false
+      publisher-enabled: false
+      poll-interval-ms: 1000
+      batch-size: 20
+      publish-timeout-ms: 5000
+      retry-initial-delay-ms: 1000
+      retry-max-delay-ms: 60000
+  ai:
+    grpc:
+      dispatch-enabled: false
+      host: localhost
+      port: 6566
+      plaintext: true
+      timeout-ms: 2000
+      poll-interval-ms: 1000
+      batch-size: 10
+      max-attempts: 6
+      retry-initial-delay-ms: 1000
+      retry-max-delay-ms: 60000
+      lease-ms: 10000
+  allocation:
+    deadline:
+      enabled: false
+      poll-interval-ms: 30000
