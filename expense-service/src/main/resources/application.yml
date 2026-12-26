@@ -1,0 +1,50 @@
+spring:
+  application:
+    name: expense-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5433/expense_service}
+    username: ${DB_USERNAME:expense_service_user}
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  data:
+    web:
+      pageable:
+        max-page-size: 100
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        delivery.timeout.ms: 8000
+        request.timeout.ms: 3000
+        max.block.ms: 5000
+    consumer:
+      group-id: ${KAFKA_CONSUMER_GROUP:expense-service}
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      enable-auto-commit: false
+    listener:
+      ack-mode: record
+    admin:
+      operation-timeout: 5s
+server:
+  port: ${SERVER_PORT:8081}
+audit:
+  kafka:
+    topic: ${AUDIT_KAFKA_TOPIC:audit.events.v1}
+    timeout-ms: ${AUDIT_KAFKA_TIMEOUT_MS:3000}
+  resilience:
+    max-attempts: ${AUDIT_MAX_ATTEMPTS:2}
+    retry-delay-ms: ${AUDIT_RETRY_DELAY_MS:200}
+    window-size: ${AUDIT_WINDOW_SIZE:10}
+    minimum-calls: ${AUDIT_MINIMUM_CALLS:5}
+    failure-rate: ${AUDIT_FAILURE_RATE:50}
+    open-duration-ms: ${AUDIT_OPEN_DURATION_MS:30000}
+    max-concurrent: ${AUDIT_MAX_CONCURRENT:4}

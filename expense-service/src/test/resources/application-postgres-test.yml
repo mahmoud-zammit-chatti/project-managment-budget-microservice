@@ -1,0 +1,20 @@
+spring:
+  kafka:
+    admin:
+      auto-create: false
+    listener:
+      auto-startup: false
+  datasource:
+    url: ${DB_TEST_URL:jdbc:postgresql://localhost:5433/expense_service_test}
+    username: ${DB_TEST_USERNAME:expense_service_user}
+    password: ${DB_TEST_PASSWORD}
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+
+outbox:
+  publisher-enabled: false
+

@@ -1,0 +1,7 @@
+ALTER TABLE expenses ADD COLUMN final_submission_id UUID;
+
+ALTER TABLE expenses DROP CONSTRAINT expenses_status_valid;
+ALTER TABLE expenses ADD CONSTRAINT expenses_status_valid CHECK (status IN (
+    'PENDING_DECISION', 'APPROVED', 'REJECTED', 'ALLOCATED', 'IN_PROGRESS',
+    'PENDING_FINAL_REVIEW', 'FINAL_AMOUNT_REJECTED', 'FINALIZED', 'EXPIRED'
+));
