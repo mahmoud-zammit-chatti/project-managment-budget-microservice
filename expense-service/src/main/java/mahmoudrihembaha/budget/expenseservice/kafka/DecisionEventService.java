@@ -80,12 +80,19 @@ public class DecisionEventService {
             case UNUSED_AMOUNT_RELEASED -> {
                 expense.requireAllocation(event.allocationId());
                 requireCurrency(expense.getCurrency(), event.currency());
-                if (event.releasedAmount() == null || event.releasedAmount().signum() < 0
-                    || event.releasedAmount().scale() > 3
-                    || event.releasedAmount().precision() - event.releasedAmount().scale() > 16) {
+                if (!hasValidAmountPrecision(event.releasedAmount())) {
                     throw new IllegalArgumentException("Invalid released amount");
                 }
                 // Decision Service owns the release and budget balance.
+            }
+            case ADDITIONAL_FUNDING_APPROVED -> {
+                validateAdditionalFundingOutcome(event, expense, "APPROVED");
+                expense.recordAdditionalFunding(event.allocationId(), event.approvedAmount(), event.deadline(),
+                        event.invalidatedFinalSubmissionId());
+            }
+            case ADDITIONAL_FUNDING_REJECTED -> {
+                validateAdditionalFundingOutcome(event, expense, "REJECTED");
+                expense.requireAllocation(event.allocationId());
             }
             case FINAL_AMOUNT_APPROVED -> {
                 validateFinalAmountOutcome(event, expense, "APPROVED");
@@ -102,8 +109,11 @@ public class DecisionEventService {
         entityManager.persist(new ProcessedEvent(event.eventId(), event.requestId()));
         String actorId = event.actorId() == null ? "decision-service" : event.actorId();
         if (publishLifecycle) {
-            var amount = eventType == EventType.FINAL_AMOUNT_APPROVED || eventType == EventType.FINAL_AMOUNT_REJECTED
-                    ? event.finalAmount() : event.approvedAmount();
+            var amount = switch (eventType) {
+                case FINAL_AMOUNT_APPROVED, FINAL_AMOUNT_REJECTED -> event.finalAmount();
+                case ADDITIONAL_FUNDING_APPROVED, ADDITIONAL_FUNDING_REJECTED -> event.additionalAmount();
+                default -> event.approvedAmount();
+            };
             outbox.append(expense, eventType, amount, actorId);
         }
         deferredEvents.deleteByEventId(event.eventId());
@@ -139,10 +149,31 @@ public class DecisionEventService {
             throw new IllegalArgumentException("Final amount outcome is missing required correlation fields");
         }
         requireCurrency(expense.getCurrency(), event.currency());
-        var amount = event.finalAmount();
-        if (amount == null || amount.signum() < 0 || amount.scale() > 3
-                || amount.precision() - amount.scale() > 16) {
+        if (!hasValidAmountPrecision(event.finalAmount())) {
             throw new IllegalArgumentException("Final amount outcome contains an invalid amount");
         }
+    }
+
+    private void validateAdditionalFundingOutcome(DecisionEvent event,
+                                                  mahmoudrihembaha.budget.expenseservice.entity.Expense expense,
+                                                  String outcome) {
+        if (event.fundingRequestId() == null || event.additionalAmount() == null
+                || event.additionalAmount().signum() <= 0 || event.allocationId() == null
+                || event.employeeId() == null || event.correlationId() == null
+                || event.deadline() == null || !outcome.equals(event.outcome())) {
+            throw new IllegalArgumentException("Additional-funding outcome is missing required correlation fields");
+        }
+        requireCurrency(expense.getCurrency(), event.currency());
+        if (!hasValidAmountPrecision(event.additionalAmount()) || !hasValidAmountPrecision(event.approvedAmount())) {
+            throw new IllegalArgumentException("Additional-funding outcome contains an invalid amount");
+        }
+    }
+
+    private boolean hasValidAmountPrecision(java.math.BigDecimal amount) {
+        if (amount == null || amount.signum() < 0) {
+            return false;
+        }
+        var normalized = amount.stripTrailingZeros();
+        return normalized.scale() <= 3 && normalized.precision() - normalized.scale() <= 16;
     }
 }

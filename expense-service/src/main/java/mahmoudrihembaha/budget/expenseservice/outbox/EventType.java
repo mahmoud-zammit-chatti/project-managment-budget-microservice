@@ -13,7 +13,9 @@ public enum EventType {
     EXPENSE_REJECTED("expense.request.rejected.v1"),
     ALLOCATION_CREATED("expense.allocation.created.v1"),
     ALLOCATION_EXPIRED("expense.allocation.expired.v1"),
-    UNUSED_AMOUNT_RELEASED("expense.allocation.unused-released.v1");
+    UNUSED_AMOUNT_RELEASED("expense.allocation.unused-released.v1"),
+    ADDITIONAL_FUNDING_APPROVED("expense.allocation.additional-funding.approved.v1"),
+    ADDITIONAL_FUNDING_REJECTED("expense.allocation.additional-funding.rejected.v1");
 
     private final String wireType;
 

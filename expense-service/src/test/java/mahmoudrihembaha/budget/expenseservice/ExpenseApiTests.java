@@ -96,6 +96,9 @@ class ExpenseApiTests {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.totalElements").value(1))
             .andExpect(jsonPath("$.items[0].employeeId").value(employeeId.toString()));
+        mvc.perform(asEmployee(get("/api/expenses/{id}", saved.getRequestId()), employeeId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.requestId").value(saved.getRequestId().toString()));
         mvc.perform(asEmployee(get("/api/expenses/{id}", saved.getRequestId()), UUID.randomUUID()))
             .andExpect(status().isNotFound());
         mvc.perform(asEmployee(get("/api/expenses"), employeeId, false))
@@ -119,6 +122,73 @@ class ExpenseApiTests {
             .andExpect(status().isBadRequest());
         mvc.perform(asEmployee(get("/api/expenses"), "not-a-uuid"))
             .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void acceptsDatabaseScaleTrailingZerosOnDecisionAllocation() {
+        Expense expense = new Expense(UUID.randomUUID(), UUID.randomUUID().toString(),
+            "Travel", "Work trip", new BigDecimal("50.000"), "TND");
+        UUID allocationId = UUID.randomUUID();
+        expense.recordAllocation(allocationId, new BigDecimal("50.0000"), Instant.now().plusSeconds(3600));
+        assertThat(expense.getAllocationId()).isEqualTo(allocationId);
+        assertThat(expense.getAllocatedAmount()).isEqualByComparingTo("50.0000");
+    }
+
+    @Test
+    void consumesDecisionApprovalWithDatabaseScaleTrailingZeros() {
+        UUID employeeId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        Expense expense = repository.saveAndFlush(new Expense(projectId, employeeId.toString(),
+            "Travel", "Work trip", new BigDecimal("100.000"), "TND"));
+        UUID allocationId = UUID.randomUUID();
+        UUID eventId = UUID.randomUUID();
+
+        decisionEvents.process(KafkaTopics.DECISIONS, new DecisionEvent(
+            eventId, EventType.EXPENSE_APPROVED.wireType(), 1, expense.getRequestId(), employeeId, projectId,
+            "APPROVED", null, null, UUID.randomUUID(), allocationId, null, new BigDecimal("100.0000"),
+            null, null, null, null, "TND", Instant.now().plusSeconds(3600), UUID.randomUUID(), Instant.now(),
+            UUID.randomUUID().toString()));
+
+        assertThat(expense.getStatus()).isEqualTo(ExpenseStatus.ALLOCATED);
+        assertThat(expense.getAllocationId()).isEqualTo(allocationId);
+        assertThat(expense.getAllocatedAmount()).isEqualByComparingTo("100.000");
+
+        UUID submissionId = UUID.randomUUID();
+        expense.submitFinalSpending(new BigDecimal("40.000"), submissionId, Instant.now());
+        decisionEvents.process(KafkaTopics.DECISIONS, new DecisionEvent(
+            UUID.randomUUID(), EventType.FINAL_AMOUNT_APPROVED.wireType(), 1, expense.getRequestId(), employeeId,
+            projectId, "APPROVED", "FINAL_AMOUNT_APPROVED", null, null, allocationId, submissionId, null,
+            new BigDecimal("40.0000"), new BigDecimal("40.0000"), null, null, "TND", null, UUID.randomUUID(),
+            Instant.now(), UUID.randomUUID().toString()));
+        assertThat(expense.getStatus()).isEqualTo(ExpenseStatus.FINALIZED);
+        assertThat(expense.getFinalAmount()).isEqualByComparingTo("40.000");
+    }
+
+    @Test
+    void appliesAdditionalFundingAndInvalidatesPendingFinalSubmission() {
+        UUID employeeId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        Expense expense = repository.saveAndFlush(new Expense(projectId, employeeId.toString(),
+            "Travel", "Work trip", new BigDecimal("100.000"), "TND"));
+        UUID allocationId = UUID.randomUUID();
+        expense.recordAllocation(allocationId, new BigDecimal("60.000"), Instant.now().plusSeconds(3600));
+        UUID pendingSubmissionId = UUID.randomUUID();
+        expense.submitFinalSpending(new BigDecimal("50.000"), pendingSubmissionId, Instant.now());
+        repository.flush();
+
+        Instant extendedDeadline = Instant.now().plusSeconds(7200);
+        decisionEvents.process(KafkaTopics.DECISIONS, new DecisionEvent(
+            UUID.randomUUID(), EventType.ADDITIONAL_FUNDING_APPROVED.wireType(), 1,
+            expense.getRequestId(), employeeId, projectId, "APPROVED", null, null, null, allocationId, null,
+            new BigDecimal("80.0000"), null, null, null, "ACTIVE", "TND", extendedDeadline,
+            UUID.randomUUID(), Instant.now(), "decision-service", UUID.randomUUID(), new BigDecimal("20.0000"),
+            pendingSubmissionId));
+
+        assertThat(expense.getAllocatedAmount()).isEqualByComparingTo("80.000");
+        assertThat(expense.getAllocationDeadline()).isEqualTo(extendedDeadline);
+        assertThat(expense.getFinalSubmissionId()).isNull();
+        assertThat(expense.getFinalAmount()).isNull();
+        assertThat(expense.getStatus()).isEqualTo(ExpenseStatus.IN_PROGRESS);
     }
 
     @Test

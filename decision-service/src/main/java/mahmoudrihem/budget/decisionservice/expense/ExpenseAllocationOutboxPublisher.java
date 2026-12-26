@@ -35,8 +35,9 @@ public class ExpenseAllocationOutboxPublisher {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void publishExpired(Allocation allocation, UUID correlationId, Instant occurredAt) {
+        UUID effectiveCorrelationId = correlationId == null ? UUID.randomUUID() : correlationId;
         save(event(ALLOCATION_EXPIRED_EVENT_TYPE, allocation, null, "EXPIRED", null, null,
-                allocation.getAmountSpent(), null, null, allocation.getStatus().name(), correlationId, occurredAt,
+                allocation.getAmountSpent(), null, null, allocation.getStatus().name(), effectiveCorrelationId, occurredAt,
                 "decision-service"));
     }
 
@@ -48,7 +49,8 @@ public class ExpenseAllocationOutboxPublisher {
         AllocationLifecycleEvent event = new AllocationLifecycleEvent(
                 UUID.randomUUID(), SPENDING_UPDATE_REJECTED_EVENT_TYPE, 1,
                 allocation.getOriginalRequestId(), updateEventId, allocation.getId(), allocation.getEmployeeId(),
-                allocation.getCategory().getBudget().getProjectId(), "REJECTED", reasonCode, reason,
+                allocation.getCategory().getBudget().getProjectId(),
+                allocation.getCategory().getBudget().getCurrency(), "REJECTED", reasonCode, reason,
                 allocation.getApprovedAmount(), amountSpent, null, null, allocation.getStatus().name(),
                 allocation.getDeadline(), correlationId, occurredAt, allocation.getEmployeeId().toString()
         );
@@ -101,7 +103,8 @@ public class ExpenseAllocationOutboxPublisher {
                 UUID.randomUUID(), ADDITIONAL_FUNDING_REJECTED_EVENT_TYPE, 1,
                 allocation.getOriginalRequestId(), fundingRequestId, allocation.getId(), allocation.getEmployeeId(),
                 allocation.getCategory().getBudget().getProjectId(), "REJECTED", reasonCode, reason,
-                additionalAmount, allocation.getApprovedAmount(), allocation.getStatus().name(), allocation.getDeadline(),
+                additionalAmount, allocation.getApprovedAmount(), allocation.getCategory().getBudget().getCurrency(),
+                allocation.getStatus().name(), allocation.getDeadline(),
                 null, correlationId, occurredAt
         ));
     }
@@ -115,7 +118,8 @@ public class ExpenseAllocationOutboxPublisher {
                 UUID.randomUUID(), ADDITIONAL_FUNDING_APPROVED_EVENT_TYPE, 1,
                 allocation.getOriginalRequestId(), review.getRequestId(), allocation.getId(), allocation.getEmployeeId(),
                 allocation.getCategory().getBudget().getProjectId(), "APPROVED", null, null,
-                review.getRequestedAmount(), allocation.getApprovedAmount(), allocation.getStatus().name(), allocation.getDeadline(),
+                review.getRequestedAmount(), allocation.getApprovedAmount(),
+                allocation.getCategory().getBudget().getCurrency(), allocation.getStatus().name(), allocation.getDeadline(),
                 invalidatedFinalSubmissionId, correlationId, occurredAt
         ));
     }
@@ -128,7 +132,8 @@ public class ExpenseAllocationOutboxPublisher {
                 UUID.randomUUID(), ADDITIONAL_FUNDING_REJECTED_EVENT_TYPE, 1,
                 allocation.getOriginalRequestId(), review.getRequestId(), allocation.getId(), allocation.getEmployeeId(),
                 allocation.getCategory().getBudget().getProjectId(), "REJECTED", "MANAGER_REJECTED", reason,
-                review.getRequestedAmount(), allocation.getApprovedAmount(), allocation.getStatus().name(), allocation.getDeadline(),
+                review.getRequestedAmount(), allocation.getApprovedAmount(),
+                allocation.getCategory().getBudget().getCurrency(), allocation.getStatus().name(), allocation.getDeadline(),
                 null, correlationId, occurredAt
         ));
     }
@@ -141,7 +146,8 @@ public class ExpenseAllocationOutboxPublisher {
         return new AllocationLifecycleEvent(
                 UUID.randomUUID(), eventType, 1, allocation.getOriginalRequestId(), submissionId,
                 allocation.getId(), allocation.getEmployeeId(), allocation.getCategory().getBudget().getProjectId(),
-                outcome, reasonCode, reason, allocation.getApprovedAmount(), amountSpent, finalAmount,
+                allocation.getCategory().getBudget().getCurrency(), outcome, reasonCode, reason,
+                allocation.getApprovedAmount(), amountSpent, finalAmount,
                 releasedAmount, status, allocation.getDeadline(), correlationId, occurredAt, actorId
         );
     }

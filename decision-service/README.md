@@ -2,7 +2,7 @@
 
 From the project root (`Budget_Service`), run `docker compose up -d` to start PostgreSQL and a single Kafka KRaft broker. Stop them with `docker compose down`; their named volumes preserve data. `docker compose down -v` deletes that data.
 
-PostgreSQL is available on `localhost:5434` as database `decision_service_db`. Set `DECISION_DB_USERNAME` and `DECISION_DB_PASSWORD` in the root `.env` file for Compose; PostgreSQL initializes these values only for an empty data volume. These credentials are for local development only. Application settings are listed in this module's `.env.example`; Spring Boot does not load that file automatically. Decision listens on port `8082` by default.
+PostgreSQL is available on `localhost:5434` as database `decision_service_db` by default; set `DECISION_DB_HOST_PORT` to use another free host port. Set `DECISION_DB_USERNAME` and `DECISION_DB_PASSWORD` in the root `.env` file for Compose; PostgreSQL initializes these values only for an empty data volume. These credentials are for local development only. Application settings are listed in this module's `.env.example`; Spring Boot does not load that file automatically. Decision listens on port `8082` by default.
 
 Kafka clients on the host use `localhost:9092`; clients on the Compose network use `kafka:19092`. Kafka uses plaintext without authentication; expose it only on a trusted network.
 
@@ -10,7 +10,7 @@ This infrastructure does not configure or start the application.
 
 ### Database layer
 
-From the `decision-service` directory, run `mvn test` with PostgreSQL running to apply Flyway migrations and run the database integration tests. The application uses `DB_URL`, `DECISION_DB_USERNAME`, and `DECISION_DB_PASSWORD` for connection settings. Hibernate validates the migrated schema rather than creating it.
+From the `decision-service` directory, run `mvn test` with PostgreSQL running to apply Flyway migrations and run the database integration tests. Tests use the separate `decision_service_test` database (`DB_TEST_URL`, `DB_TEST_USERNAME`, and `DB_TEST_PASSWORD`); a fresh Compose volume creates it through the initialization script. The application uses `DB_URL`, `DECISION_DB_USERNAME`, and `DECISION_DB_PASSWORD` for its own database. Hibernate validates the migrated schema rather than creating it.
 
 Amounts use `numeric(19,4)`, with validation against the budget currency's fraction digits; amounts with more than four fractional digits are not supported. Database constraints protect individual records. `BudgetService` enforces project assignment and prevents a budget total from falling below its category limits under a budget row lock. `CategoryService` serializes limit changes through the parent budget row and prevents category limits from exceeding the project total or dropping below committed spending and active reservations.
 

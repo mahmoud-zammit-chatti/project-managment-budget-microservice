@@ -16,6 +16,7 @@ public class DecisionActorContextResolver {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
                     "An authenticated Decision actor with trusted role and project assignments is required");
         }
-        return new BudgetAccessContext(actor.actorId(), actor.role(), actor.assignedProjectIds(), correlationId);
+        UUID resolvedCorrelationId = correlationId == null ? UUID.randomUUID() : correlationId;
+        return new BudgetAccessContext(actor.actorId(), actor.role(), actor.assignedProjectIds(), resolvedCorrelationId);
     }
 }

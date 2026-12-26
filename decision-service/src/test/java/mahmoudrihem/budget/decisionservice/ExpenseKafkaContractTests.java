@@ -11,6 +11,7 @@ import mahmoudrihem.budget.decisionservice.domain.Category;
 import mahmoudrihem.budget.decisionservice.domain.OutboxEvent;
 import mahmoudrihem.budget.decisionservice.domain.Review;
 import mahmoudrihem.budget.decisionservice.expense.AllocationLifecycleEvent;
+import mahmoudrihem.budget.decisionservice.expense.AdditionalFundingDecisionEvent;
 import mahmoudrihem.budget.decisionservice.expense.ExpenseAllocationOutboxPublisher;
 import mahmoudrihem.budget.decisionservice.expense.ExpenseDecisionEvent;
 import mahmoudrihem.budget.decisionservice.expense.ExpenseDecisionOutboxPublisher;
@@ -86,10 +87,21 @@ class ExpenseKafkaContractTests {
         AllocationLifecycleEvent finalOutcome = new AllocationLifecycleEvent(
             UUID.fromString("dddddddd-dddd-4ddd-8ddd-dddddddddddd"),
             ExpenseAllocationOutboxPublisher.FINAL_AMOUNT_APPROVED_EVENT_TYPE, 1, REQUEST_ID, SUBMISSION_ID,
-            ALLOCATION_ID, EMPLOYEE_ID, PROJECT_ID, "APPROVED", "FINAL_AMOUNT_APPROVED", null,
+            ALLOCATION_ID, EMPLOYEE_ID, PROJECT_ID, "USD", "APPROVED", "FINAL_AMOUNT_APPROVED", null,
             new BigDecimal("100.00"), new BigDecimal("30.50"), new BigDecimal("30.50"),
             new BigDecimal("69.50"), "ACTIVE", DEADLINE, CORRELATION_ID, OCCURRED_AT, ACTOR_ID.toString());
         assertMatches("decision-final-approved-v1.json", finalOutcome);
+    }
+
+    @Test
+    void additionalFundingOutcomeMatchesSharedWireFixture() throws Exception {
+        AdditionalFundingDecisionEvent event = new AdditionalFundingDecisionEvent(
+            UUID.fromString("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"),
+            ExpenseAllocationOutboxPublisher.ADDITIONAL_FUNDING_APPROVED_EVENT_TYPE, 1,
+            REQUEST_ID, SUBMISSION_ID, ALLOCATION_ID, EMPLOYEE_ID, PROJECT_ID, "APPROVED", null, null,
+            new BigDecimal("20.00"), new BigDecimal("120.00"), "USD", "ACTIVE", DEADLINE,
+            null, CORRELATION_ID, OCCURRED_AT);
+        assertMatches("decision-additional-funding-approved-v1.json", event);
     }
 
     @Test
@@ -124,9 +136,10 @@ class ExpenseKafkaContractTests {
         decisionPublisher.publishApproval(review, allocation, ACTOR_ID, CORRELATION_ID, OCCURRED_AT);
         allocationPublisher.publishFinalAmountRejected(review, "Please correct the submitted amount.",
             ACTOR_ID, CORRELATION_ID, OCCURRED_AT);
+        allocationPublisher.publishExpired(allocation, null, OCCURRED_AT);
 
         ArgumentCaptor<OutboxEvent> events = ArgumentCaptor.forClass(OutboxEvent.class);
-        verify(repository, times(2)).save(events.capture());
+        verify(repository, times(3)).save(events.capture());
         JsonNode approval = mapper.readTree(events.getAllValues().getFirst().getPayload());
         assertThat(approval.get("allocationId").asText()).isEqualTo(ALLOCATION_ID.toString());
         assertThat(approval.get("eventVersion").asInt()).isEqualTo(1);
@@ -136,6 +149,11 @@ class ExpenseKafkaContractTests {
         assertThat(rejectedSubmission.get("submissionId").asText()).isEqualTo(SUBMISSION_ID.toString());
         assertThat(rejectedSubmission.get("allocationId").asText()).isEqualTo(ALLOCATION_ID.toString());
         assertThat(rejectedSubmission.get("occurredAt").asText()).isEqualTo(OCCURRED_AT.toString());
+
+        JsonNode expiredAllocation = mapper.readTree(events.getAllValues().get(2).getPayload());
+        assertThat(expiredAllocation.get("eventType").asText())
+            .isEqualTo(ExpenseAllocationOutboxPublisher.ALLOCATION_EXPIRED_EVENT_TYPE);
+        assertThat(expiredAllocation.get("correlationId").isTextual()).isTrue();
     }
 
     private void assertMatches(String fileName, Object event) throws Exception {

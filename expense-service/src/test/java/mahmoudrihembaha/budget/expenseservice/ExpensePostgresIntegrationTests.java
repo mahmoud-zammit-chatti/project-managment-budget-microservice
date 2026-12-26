@@ -10,6 +10,9 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import mahmoudrihembaha.budget.expenseservice.entity.Expense;
 import mahmoudrihembaha.budget.expenseservice.entity.ExpenseStatus;
+import mahmoudrihembaha.budget.expenseservice.kafka.DecisionEvent;
+import mahmoudrihembaha.budget.expenseservice.kafka.DecisionEventService;
+import mahmoudrihembaha.budget.expenseservice.kafka.KafkaTopics;
 import mahmoudrihembaha.budget.expenseservice.repository.ExpenseRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -38,6 +41,7 @@ class ExpensePostgresIntegrationTests {
     @Autowired private ExpenseService service;
     @Autowired private OutboxRepository outbox;
     @Autowired private OutboxDeliveryWorker worker;
+    @Autowired private DecisionEventService decisionEvents;
 
     @Test
     void persistsAndTracksIndependentDeliveries() {
@@ -87,4 +91,28 @@ class ExpensePostgresIntegrationTests {
         assertThat(stored.getCreatedAt()).isNotNull();
         assertThat(stored.getVersion()).isNotNull();
     }
+    @Test
+    void appliesFourDecimalFinalDecisionAmountsToThreeDecimalColumns() {
+        UUID employeeId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        var response = service.create(new CreateExpenseRequest(projectId, "Travel", "Test final decision",
+            new BigDecimal("100.000"), "TND"), employeeId);
+        Expense expense = repository.findById(response.requestId()).orElseThrow();
+        UUID allocationId = UUID.randomUUID();
+        expense.recordAllocation(allocationId, new BigDecimal("100.0000"), Instant.now().plusSeconds(3600));
+        UUID submissionId = UUID.randomUUID();
+        expense.submitFinalSpending(new BigDecimal("40.000"), submissionId, Instant.now());
+        entityManager.flush();
+
+        decisionEvents.process(KafkaTopics.DECISIONS, new DecisionEvent(
+            UUID.randomUUID(), EventType.FINAL_AMOUNT_APPROVED.wireType(), 1, response.requestId(), employeeId,
+            projectId, "APPROVED", "FINAL_AMOUNT_APPROVED", null, null, allocationId, submissionId, null,
+            new BigDecimal("40.0000"), new BigDecimal("40.0000"), null, null, "TND", null, UUID.randomUUID(),
+            Instant.now(), UUID.randomUUID().toString()));
+
+        entityManager.flush();
+        assertThat(expense.getStatus()).isEqualTo(ExpenseStatus.FINALIZED);
+        assertThat(expense.getFinalAmount()).isEqualByComparingTo("40.000");
+    }
+
 }

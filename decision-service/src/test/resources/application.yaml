@@ -1,3 +1,9 @@
+spring:
+  datasource:
+    url: ${DB_TEST_URL:jdbc:postgresql://localhost:${DECISION_DB_HOST_PORT:5434}/decision_service_test}
+    username: ${DB_TEST_USERNAME:${DECISION_DB_USERNAME:decision_service_user}}
+    password: ${DB_TEST_PASSWORD:${DECISION_DB_PASSWORD:}}
+
 decision-service:
   audit:
     kafka:

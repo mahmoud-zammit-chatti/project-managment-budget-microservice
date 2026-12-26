@@ -37,6 +37,8 @@ public final class KafkaTopics {
                 case "expense.allocation.created.v1" -> EventType.ALLOCATION_CREATED;
                 case "expense.allocation.expired.v1" -> EventType.ALLOCATION_EXPIRED;
                 case "expense.allocation.unused-released.v1" -> EventType.UNUSED_AMOUNT_RELEASED;
+                case "expense.allocation.additional-funding.approved.v1" -> EventType.ADDITIONAL_FUNDING_APPROVED;
+                case "expense.allocation.additional-funding.rejected.v1" -> EventType.ADDITIONAL_FUNDING_REJECTED;
                 case "expense.allocation.final-amount.approved.v1" -> EventType.FINAL_AMOUNT_APPROVED;
                 case "expense.allocation.final-amount.rejected.v1" -> EventType.FINAL_AMOUNT_REJECTED;
                 default -> throw new IllegalArgumentException("Unexpected decision event type");

@@ -19,6 +19,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.UUID;
 import mahmoudrihembaha.budget.expenseservice.exception.ExpenseRuleViolation;
@@ -168,9 +169,33 @@ public class Expense {
             throw new ExpenseRuleViolation("Allocation details are invalid.");
         }
         allocationId = id;
-        allocatedAmount = amount;
+        allocatedAmount = amount.setScale(3, RoundingMode.UNNECESSARY);
         allocationDeadline = deadline;
         status = ExpenseStatus.ALLOCATED;
+    }
+
+    public void recordAdditionalFunding(UUID id, BigDecimal newApprovedAmount, Instant newDeadline,
+                                        UUID invalidatedSubmissionId) {
+        requireAllocation(id);
+        if (newApprovedAmount == null || newDeadline == null || !isValidAmount(newApprovedAmount)
+                || newApprovedAmount.compareTo(allocatedAmount) <= 0) {
+            throw new ExpenseRuleViolation("Additional funding details are invalid.");
+        }
+        if (status == ExpenseStatus.PENDING_FINAL_REVIEW) {
+            if (invalidatedSubmissionId == null || !invalidatedSubmissionId.equals(finalSubmissionId)) {
+                throw new ExpenseRuleViolation("The additional funding event must identify the invalidated final submission.");
+            }
+            finalAmount = null;
+            finalSubmissionId = null;
+            status = spentAmount.signum() > 0 ? ExpenseStatus.IN_PROGRESS : ExpenseStatus.ALLOCATED;
+        } else if (invalidatedSubmissionId != null) {
+            throw new ExpenseRuleViolation("The event invalidated a final submission that is not pending.");
+        } else if (status != ExpenseStatus.ALLOCATED && status != ExpenseStatus.IN_PROGRESS
+                && status != ExpenseStatus.FINAL_AMOUNT_REJECTED) {
+            throw new ExpenseRuleViolation("Additional funding cannot be applied in the current state.");
+        }
+        allocatedAmount = newApprovedAmount.setScale(3, RoundingMode.UNNECESSARY);
+        allocationDeadline = newDeadline;
     }
 
     public void updateSpending(BigDecimal amount, Instant now) {
@@ -198,8 +223,8 @@ public class Expense {
         if (amount == null || finalAmount == null || amount.compareTo(finalAmount) != 0) {
             throw new ExpenseRuleViolation("The approved amount does not match the pending final submission.");
         }
-        finalAmount = amount;
-        spentAmount = amount;
+        finalAmount = amount.setScale(3, RoundingMode.UNNECESSARY);
+        spentAmount = amount.setScale(3, RoundingMode.UNNECESSARY);
         status = ExpenseStatus.FINALIZED;
         return true;
     }
@@ -230,8 +255,11 @@ public class Expense {
     }
 
     private static boolean isValidAmount(BigDecimal amount) {
-        return amount != null && amount.signum() >= 0
-            && amount.scale() <= 3 && amount.precision() - amount.scale() <= 16;
+        if (amount == null || amount.signum() < 0) {
+            return false;
+        }
+        BigDecimal normalized = amount.stripTrailingZeros();
+        return normalized.scale() <= 3 && normalized.precision() - normalized.scale() <= 16;
     }
     public UUID getRequestId() { return requestId; }
     public UUID getProjectId() { return projectId; }

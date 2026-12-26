@@ -13,6 +13,7 @@ public record AllocationLifecycleEvent(
         UUID allocationId,
         UUID employeeId,
         UUID projectId,
+        String currency,
         String outcome,
         String reasonCode,
         String reason,

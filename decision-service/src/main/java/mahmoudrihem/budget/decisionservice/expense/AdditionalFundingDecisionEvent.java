@@ -18,6 +18,7 @@ public record AdditionalFundingDecisionEvent(
         String reason,
         BigDecimal additionalAmount,
         BigDecimal approvedAmount,
+        String currency,
         String status,
         Instant deadline,
         UUID invalidatedFinalSubmissionId,

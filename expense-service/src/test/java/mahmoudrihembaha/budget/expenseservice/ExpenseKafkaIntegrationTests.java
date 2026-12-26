@@ -1,6 +1,7 @@
 package mahmoudrihembaha.budget.expenseservice;
 
 import mahmoudrihembaha.budget.expenseservice.dto.CreateExpenseRequest;
+import mahmoudrihembaha.budget.expenseservice.audit.AuditKafkaEvent;
 import mahmoudrihembaha.budget.expenseservice.audit.KafkaAuditOutboxSender;
 import mahmoudrihembaha.budget.expenseservice.entity.ExpenseStatus;
 import mahmoudrihembaha.budget.expenseservice.kafka.*;
@@ -93,10 +94,11 @@ class ExpenseKafkaIntegrationTests {
                 while (!found && Instant.now().isBefore(until)) {
                     for (var message : consumer.poll(Duration.ofMillis(500))) {
                         if (requestId.toString().equals(message.key())) {
-                            var body = mapper.readValue(message.value(), ExpenseEvent.class);
+                            var body = mapper.readValue(message.value(), AuditKafkaEvent.class);
                             assertThat(body.eventId()).isEqualTo(event.getEventId());
-                            assertThat(body.amount()).isEqualByComparingTo("12.345");
-                            assertThat(body.actorId()).isEqualTo(employeeId.toString());
+                            assertThat(body.eventType()).isEqualTo("audit.entity-action.v1");
+                            assertThat(body.details()).containsEntry("amount", "12.345");
+                            assertThat(body.actorId()).isEqualTo(employeeId);
                             found = true;
                         }
                     }
@@ -117,11 +119,11 @@ class ExpenseKafkaIntegrationTests {
             container.getAssignedPartitions() != null && !container.getAssignedPartitions().isEmpty()));
 
         UUID projectId = UUID.randomUUID();
+        UUID employeeId = UUID.randomUUID();
         var expense = service.create(new CreateExpenseRequest(projectId, "Travel",
-            "Work trip", new BigDecimal("100"), "TND"), UUID.randomUUID());
+            "Work trip", new BigDecimal("100"), "TND"), employeeId);
         UUID requestId = expense.requestId();
         UUID approvalId = UUID.randomUUID();
-        UUID allocationEventId = UUID.randomUUID();
         try {
             var created = outbox.findByRequestId(requestId).getFirst();
             try (var consumer = new KafkaConsumer<String, String>(Map.of(
@@ -150,23 +152,17 @@ class ExpenseKafkaIntegrationTests {
                 assertThat(found).isTrue();
             }
 
-            var approval = new DecisionEvent(approvalId, requestId, projectId, EventType.EXPENSE_APPROVED,
-                null, null, null, null, Instant.now(), "decision-service");
-            send(KafkaTopics.APPROVED, requestId, approval);
-            await(() -> expenses.findById(requestId).orElseThrow().getStatus() == ExpenseStatus.APPROVED);
-
-            var allocation = new DecisionEvent(allocationEventId, requestId, projectId, EventType.ALLOCATION_CREATED,
-                UUID.randomUUID(), new BigDecimal("100"), "TND", Instant.now().plusSeconds(3600),
-                Instant.now(), "decision-service");
-            send(KafkaTopics.ALLOCATION_CREATED, requestId, allocation);
+            var approval = approvalEvent(approvalId, requestId, projectId, employeeId, UUID.randomUUID(),
+                new BigDecimal("100"));
+            send(KafkaTopics.DECISIONS, requestId, approval);
             await(() -> expenses.findById(requestId).orElseThrow().getStatus() == ExpenseStatus.ALLOCATED);
-            decisions.process(KafkaTopics.ALLOCATION_CREATED, allocation);
-            assertThat(outbox.findByRequestId(requestId)).hasSize(3);
-            assertThat(processed.existsById(allocationEventId)).isTrue();
+            decisions.process(KafkaTopics.DECISIONS, approval);
+            assertThat(outbox.findByRequestId(requestId)).hasSize(2);
+            assertThat(processed.existsById(approvalId)).isTrue();
         } finally {
             transactions.executeWithoutResult(tx -> {
                 outbox.deleteAll(outbox.findByRequestId(requestId));
-                processed.deleteAllById(List.of(approvalId, allocationEventId));
+                processed.deleteAllById(List.of(approvalId));
                 expenses.deleteById(requestId);
             });
         }
@@ -177,22 +173,21 @@ class ExpenseKafkaIntegrationTests {
     }
 
     @Test
-    void simulatesAcceptedAndRejectedRequestsWithLocalScript() throws Exception {
+    void consumesAcceptedAndRejectedRequestsFromKafka() throws Exception {
         await(() -> listeners.getListenerContainers().stream().anyMatch(container ->
             container.getAssignedPartitions() != null && !container.getAssignedPartitions().isEmpty()));
         UUID project = UUID.randomUUID();
+        UUID acceptedEmployee = UUID.randomUUID();
+        UUID rejectedEmployee = UUID.randomUUID();
         UUID accepted = service.create(new CreateExpenseRequest(project, "Training",
-            "Conference", BigDecimal.TEN, "TND"), UUID.randomUUID()).requestId();
+            "Conference", BigDecimal.TEN, "TND"), acceptedEmployee).requestId();
         UUID rejected = service.create(new CreateExpenseRequest(project, "Travel",
-            "Trip", BigDecimal.TEN, "TND"), UUID.randomUUID()).requestId();
-        UUID allocation = UUID.randomUUID();
-        var eventIds = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+            "Trip", BigDecimal.TEN, "TND"), rejectedEmployee).requestId();
+        var eventIds = List.of(UUID.randomUUID(), UUID.randomUUID());
         try {
-            simulate("Approve", accepted, project, eventIds.get(0));
-            await(() -> expenses.findById(accepted).orElseThrow().getStatus() == ExpenseStatus.APPROVED);
-            simulate("Allocate", accepted, project, eventIds.get(1), "-AllocationId", allocation.toString(),
-                "-Amount", "10", "-Currency", "TND", "-Deadline", Instant.now().plusSeconds(3600).toString());
-            simulate("Reject", rejected, project, eventIds.get(2));
+            send(KafkaTopics.DECISIONS, accepted, approvalEvent(eventIds.get(0), accepted, project,
+                acceptedEmployee, UUID.randomUUID(), BigDecimal.TEN));
+            send(KafkaTopics.DECISIONS, rejected, rejectionEvent(eventIds.get(1), rejected, project, rejectedEmployee));
             await(() -> expenses.findById(accepted).orElseThrow().getStatus() == ExpenseStatus.ALLOCATED);
             await(() -> expenses.findById(rejected).orElseThrow().getStatus() == ExpenseStatus.REJECTED);
         } finally {
@@ -205,16 +200,17 @@ class ExpenseKafkaIntegrationTests {
         }
     }
 
-    private void simulate(String action, UUID requestId, UUID projectId, UUID eventId, String... extra)
-        throws Exception {
-        var args = new java.util.ArrayList<>(List.of("pwsh", "-NoProfile", "-File", "scripts/simulate-decision.ps1",
-            "-Action", action, "-RequestId", requestId.toString(), "-ProjectId", projectId.toString(),
-            "-EventId", eventId.toString()));
-        args.addAll(List.of(extra));
-        var process = new ProcessBuilder(args).redirectErrorStream(true).start();
-        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue();
-        assertThat(process.exitValue()).withFailMessage(output).isZero();
+    private static DecisionEvent approvalEvent(UUID eventId, UUID requestId, UUID projectId, UUID employeeId,
+                                               UUID allocationId, BigDecimal amount) {
+        return new DecisionEvent(eventId, "expense.request.approved.v1", 1, requestId, employeeId, projectId,
+            "APPROVED", null, null, UUID.randomUUID(), allocationId, null, amount, null, null, null, null,
+            "TND", Instant.now().plusSeconds(3600), UUID.randomUUID(), Instant.now(), "decision-service");
+    }
+
+    private static DecisionEvent rejectionEvent(UUID eventId, UUID requestId, UUID projectId, UUID employeeId) {
+        return new DecisionEvent(eventId, "expense.request.rejected.v1", 1, requestId, employeeId, projectId,
+            "REJECTED", "MANAGER_REJECTED", "Request not approved", null, null, null, null, null, null, null,
+            null, "TND", null, UUID.randomUUID(), Instant.now(), "decision-service");
     }
 
     private static void await(Callable<Boolean> condition) throws Exception {

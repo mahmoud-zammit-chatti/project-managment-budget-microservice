@@ -25,9 +25,10 @@ services:
       POSTGRES_PASSWORD: ${DECISION_DB_PASSWORD:?Set DECISION_DB_PASSWORD in the root .env file}
       POSTGRES_DB: decision_service_db
     ports:
-      - "127.0.0.1:5434:5432"
+      - "127.0.0.1:${DECISION_DB_HOST_PORT:-5434}:5432"
     volumes:
       - decision_service_db_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init/01-decision.sql:/docker-entrypoint-initdb.d/01-decision.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d decision_service_db"]
       interval: 5s
@@ -51,6 +52,7 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_NUM_PARTITIONS: 3
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
