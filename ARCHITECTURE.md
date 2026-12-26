@@ -1,6 +1,6 @@
 # Budget Decision Platform Architecture
 
-**Status:** Proposed — several decisions are explicitly marked **(Undecided yet)**.
+**Status:** Agreed integration design. Production authentication and external Audit/AI implementations remain outside this repository.
 
 ## 1. Purpose
 
@@ -10,43 +10,30 @@ This project demonstrates a realistic microservice workflow for employee expense
 
 ```mermaid
 flowchart LR
-    Employee[Employee] -->|HTTPS / REST| Gateway[API Gateway]
-    Manager[Project Manager / Admin] -->|HTTPS / REST| Gateway
+    Employee[Employee] -->|HTTPS / REST| Expense[Expense Service]
+    Manager[Project Manager] -->|HTTPS / REST| Decision[Decision Service]
 
-    Gateway -->|REST: submit/check request| Expense[Expense Service]
-    Gateway -->|REST: budgets, categories, approve/reject| Decision[Decision Service]
+    Expense --> ExpenseDB[(Expense DB)]
+    Decision --> DecisionDB[(Decision DB)]
+    Expense -->|Versioned business events| Kafka[(Kafka)]
+    Kafka --> Decision
+    Decision -->|Outcomes and lifecycle events| Kafka
+    Kafka --> Expense
+    Expense -->|Audit events| Kafka
+    Decision -->|Audit events| Kafka
+    Kafka --> Audit[Audit Service]
 
-    Expense -->|Kafka: expense.request.submitted.v1| Kafka[(Kafka)]
-    Kafka -->|consume submitted request| Decision
-
-    Decision -->|gRPC: classify expense| AI[AI Service]
-    AI -->|gRPC: category suggestion + confidence| Decision
-
-    Decision -->|Kafka: expense.request.approved.v1\nexpense.request.rejected.v1| Kafka
-    Kafka -->|consume final decision| Expense
-
-    Gateway -.->|gRPC: technical/audit action log\nproposed, non-blocking| Logs[Logs Service]
-    Expense -.->|gRPC: technical/audit action log\nproposed, non-blocking| Logs
-    Decision -.->|gRPC: technical/audit action log\nproposed, non-blocking| Logs
-    AI -.->|gRPC: technical/audit action log\nproposed, non-blocking| Logs
+    Decision -->|Durable, retry-safe gRPC| AI[AI Service]
+    AI -->|Category suggestion| Decision
 ```
 
-Solid arrows are part of the main business flow. Dotted logging arrows reflect the current proposal and must not make a business operation fail if Logs Service is unavailable. The recommended durable audit alternative is described in [Section 9](#9-logs-service-and-audit-design).
+Each service owns its database. Kafka carries business events between Expense and Decision and audit events to Audit Service; Decision uses gRPC for AI classification.
 
 ## 3. Service boundaries
 
-### API Gateway
+### Service entry points and identity
 
-The gateway is the public entry point. It does not own business data or implement budget decisions.
-
-Responsibilities:
-
-- Route external HTTP requests to Expense Service or Decision Service.
-- Terminate TLS. **(Undecided yet: where TLS is terminated in local and production deployments.)**
-- Apply cross-cutting concerns such as request IDs, rate limits, and basic request-size limits.
-- Authenticate incoming users and propagate their identity/roles. **(Undecided yet: identity provider, token format, and whether each downstream service also validates tokens.)**
-
-The gateway must not access service databases or replace service-level authorization.
+Employees call Expense Service directly; managers call Decision Service directly. Each service enforces its own authorization and ownership rules. The production identity provider and trusted token contract are not supplied in this repository; local identity headers are development scaffolding only.
 
 ### Expense Service
 
@@ -54,28 +41,34 @@ Expense Service is the employee-facing workflow owner. It does not own budgets, 
 
 It owns:
 
-- Expense request fields: request ID, employee ID, title, reason, amount, and timestamps.
+- Expense request fields: request ID, project ID, employee ID, title, reason, amount, currency, and timestamps.
 - The employee-visible request state.
 - Idempotency information for duplicate REST submissions.
 - Its outbox and processed-event inbox records.
 
-Suggested request states:
+Request states include:
 
 ```text
-SUBMITTED → PENDING_DECISION → APPROVED | REJECTED
+PENDING_DECISION → APPROVED → ALLOCATED → IN_PROGRESS
+PENDING_DECISION → REJECTED
+IN_PROGRESS → PENDING_FINAL_REVIEW → FINALIZED | FINAL_AMOUNT_REJECTED
+FINAL_AMOUNT_REJECTED → IN_PROGRESS | PENDING_FINAL_REVIEW → FINALIZED | FINAL_AMOUNT_REJECTED
+ALLOCATED | IN_PROGRESS | FINAL_AMOUNT_REJECTED → EXPIRED
 ```
 
 `PENDING_DECISION` means the request has been accepted by Expense Service but a final Decision Service outcome has not been consumed yet.
 
-External REST endpoints, initially:
+Employee REST operations are exposed under `/api/expenses`:
 
 ```text
-POST /expense-requests
-GET  /expense-requests/{requestId}
-GET  /expense-requests?mine=true
+POST  /api/expenses
+GET   /api/expenses/{requestId}
+GET   /api/expenses
+PATCH /api/expenses/{requestId}/spending
+POST  /api/expenses/{requestId}/finalize
 ```
 
-On submission, Expense Service writes the expense request and an outbox record in one local database transaction. An outbox publisher sends the submission event to Kafka. The REST response should normally be `202 Accepted`, with the request ID and a pending status.
+On submission, Expense Service writes the request and its outbox record in one local database transaction. An outbox publisher sends the submission event to Kafka; the response includes the request ID and `PENDING_DECISION` status.
 
 ### Decision Service
 
@@ -92,19 +85,7 @@ It owns:
 
 The allocation is created in the same local database transaction that records approval and checks category capacity. This prevents concurrent approvals from exceeding a category limit.
 
-Admin/manager REST endpoints, initially:
-
-```text
-POST /budgets
-PUT  /budgets/{budgetId}
-POST /budgets/{budgetId}/categories
-PUT  /budgets/{budgetId}/categories/{categoryId}
-GET  /decision-requests?status=PENDING_MANAGER_REVIEW
-POST /decision-requests/{requestId}/approve
-POST /decision-requests/{requestId}/reject
-```
-
-Decision Service consumes the employee submission event, asks AI Service for a category suggestion, then places the request in `PENDING_MANAGER_REVIEW`. The manager's REST action is the approval/rejection command; Kafka does not replace the manager-facing API.
+Decision Service exposes manager APIs for budgets, categories, pending reviews, approval/rejection, allocation spending review, and additional funding. It consumes employee submissions from Kafka and persists classification work before dispatching it to AI. The manager's REST action is the approval/rejection command; Kafka does not replace the manager-facing API.
 
 ### AI Service
 
@@ -125,32 +106,24 @@ AI Service is not allowed to:
 - write budget, category, allocation, or expense-request records;
 - override manager decisions.
 
-Decision Service validates every suggested category against its own database. **(Undecided yet: confidence threshold, fallback when confidence is low, and whether the manager may override the suggestion.)**
+Decision Service validates every suggested category against its own database. A suggestion never authorizes approval; confidence thresholds and manual-category policy are configurable product decisions.
 
-### Logs Service
+### Audit Service
 
-Logs Service receives technical/action records from the other services under the current proposal. It must not own business decisions or become the source of truth for budgets, expenses, or allocations.
-
-Possible responsibilities:
-
-- Store append-only records for significant business actions and state transitions.
-- Provide audit search by request ID, budget ID, actor ID, correlation ID, and time range.
-- Retain trace/correlation identifiers needed to investigate a cross-service operation.
-
-**(Undecided yet: whether this is a business Audit Service, a technical logging platform, or both. These should ideally be separated.)**
+Audit Service consumes versioned Kafka audit events from Expense and Decision Service. Both services persist audit work in their own outboxes and publish asynchronously, so an Audit Service outage does not block business transactions. Technical diagnostics remain in structured application logs and traces.
 
 ## 4. Communication contracts
 
 | From | To | Transport | Purpose |
 |---|---|---|---|
-| Employee | API Gateway → Expense Service | HTTPS/REST | Submit and query expense requests. |
-| Manager/Admin | API Gateway → Decision Service | HTTPS/REST | Manage budgets/categories; review, approve, or reject requests. |
+| Employee | Expense Service | HTTPS/REST | Submit and query expense requests and spending. |
+| Manager/Admin | Decision Service | HTTPS/REST | Manage budgets/categories; review, approve, or reject requests. |
 | Expense Service | Kafka | Async event | Publish a newly submitted expense request. |
 | Kafka | Decision Service | Async event consumption | Deliver submitted requests for categorization and review. |
-| Decision Service | AI Service | gRPC | Obtain an immediate typed category recommendation. |
-| Decision Service | Kafka | Async event | Publish final approval/rejection after the manager's decision and allocation transaction. |
+| Decision Service | AI Service | gRPC | Obtain an advisory category recommendation through durable, retry-safe work. |
+| Decision Service | Kafka | Async event | Publish approval/rejection, allocation lifecycle, and final-spending review outcomes. |
 | Kafka | Expense Service | Async event consumption | Update the employee-facing request status. |
-| Services | Logs Service | gRPC, proposed | Record actions/transitions without blocking business operations. |
+| Expense Service and Decision Service | Kafka | Versioned audit events | Deliver durable audit records to Audit Service asynchronously. |
 
 Kafka topics are durable streams, not a request/reply queue. Consumers use independent consumer groups, so a future reporting or audit consumer can read the same events without changing the producers.
 
@@ -158,50 +131,38 @@ Kafka topics are durable streams, not a request/reply queue. Consumers use indep
 
 ### A. Employee submits an expense request
 
-1. The employee sends `POST /expense-requests` through API Gateway.
-2. Expense Service validates the request format and caller identity.
+1. The employee sends a request to Expense Service's REST API.
+2. Expense Service validates the request format, authenticated employee identity, and ownership.
 3. Expense Service stores an expense request with status `PENDING_DECISION` and an outbox record atomically.
 4. Its outbox publisher emits `expense.request.submitted.v1` to Kafka.
-5. Expense Service returns `202 Accepted` with the request ID.
+5. Expense Service returns the request ID and `PENDING_DECISION` status.
 
-Illustrative event payload:
+See the versioned payload and topic definitions in [Expense Kafka contracts](expense-service/docs/kafka-events.md) and the Decision Service README. Both services validate the same identifiers, amount/currency rules, event version, and correlation fields.
 
-```json
-{
-  "eventId": "evt-...",
-  "eventType": "expense.request.submitted.v1",
-  "requestId": "req-...",
-  "employeeId": "emp-...",
-  "budgetId": "budget-...",
-  "title": "Design-tool subscription",
-  "reason": "Annual team licence",
-  "amount": 400,
-  "currency": "TND",
-  "correlationId": "corr-...",
-  "occurredAt": "..."
-}
-```
-
-**(Undecided yet: whether the employee selects a category, a budget/project, both, or neither. If the category is selected by the employee, AI should validate/suggest rather than silently replace it.)**
+Expense identifies the target project; Decision resolves its budget and category capacity. AI only suggests a category and cannot approve or reject the request.
 
 ### B. Decision Service categorizes and prepares review
 
 1. Decision Service consumes `expense.request.submitted.v1` idempotently.
 2. It stores a local review record with status `PENDING_CLASSIFICATION`.
-3. It calls AI Service by gRPC with the expense details and the list of categories allowed by the relevant budget.
-4. AI Service returns a recommendation; Decision Service validates it and changes the review state to `PENDING_MANAGER_REVIEW`.
+3. Decision persists classification work and dispatches a retry-safe gRPC request to AI Service with the expense details and eligible budget categories.
+4. AI Service returns an advisory recommendation; Decision validates it and makes the review available to a manager. AI outages leave classification pending and recoverable.
 5. The manager retrieves pending items through Decision Service's REST API.
 
-If AI Service is unavailable, Decision Service keeps the item pending; it must not automatically reject the employee's request. Retry and manual-category fallback behavior are **(Undecided yet)**.
+If AI Service is unavailable, Decision Service keeps the item pending; it must not automatically reject the employee's request. Classification uses a durable work record, idempotency, deadlines, bounded retries, a circuit breaker, and a bulkhead.
 
 ### C. Manager approves or rejects
 
-1. The manager calls the approve or reject REST endpoint through API Gateway.
+1. The manager calls the approve or reject REST endpoint directly on Decision Service.
 2. For approval, Decision Service verifies that the selected category can cover the amount.
 3. Decision Service atomically creates an allocation, records the decision, and writes an outbox record.
 4. For rejection, Decision Service records the rejection and writes an outbox record.
-5. The outbox publisher emits either `expense.request.approved.v1` or `expense.request.rejected.v1`.
+5. The outbox publisher emits the versioned outcome on `expense.decisions.v1`, including the created `allocationId` on approval.
 6. Expense Service consumes the outcome idempotently and updates the employee-visible request status.
+
+### D. Employee submits and corrects final spending
+
+Expense Service sends a uniquely identified final-spending submission to Decision Service through Kafka. Decision owns manager review and emits the result; Expense stays pending until that result arrives. On rejection, Expense records the reason and permits a corrected submission under the agreed lifecycle; on approval, Expense marks the final amount approved. Decision remains authoritative for allocation status, expiry, and unused-budget release.
 
 ## 6. Decision and allocation rules
 
@@ -212,8 +173,8 @@ The initial rule set should remain deliberately small:
 - Approval creates an allocation for the approved amount.
 - Approval is rejected when the selected category has insufficient available capacity.
 - AI classification is advisory and never an approval decision.
-
-**(Undecided yet: whether an allocation represents a final expense, a temporary reservation, or a planned expense that can later be released.)**
+- Final spending is a Decision-owned manager review; Expense does not close the request when the employee submits the final amount.
+- Decision controls allocation expiry and unused-budget release, and Expense reflects those lifecycle events from Kafka.
 
 ## 7. Reliability and failure handling
 
@@ -221,9 +182,9 @@ The initial rule set should remain deliberately small:
 
 - Expense Service and Decision Service use a transactional outbox: local state and outgoing event are stored in one database transaction.
 - Consumers use an inbox/processed-event record with a unique event ID to make duplicate delivery safe.
-- Failed consumer processing uses bounded retries and a dead-letter topic (DLT). **(Undecided yet: retry count, backoff, and DLT replay process.)**
+- Failed consumer processing uses configured bounded retries and dead-letter topics. Prerequisite-dependent events have durable deferral/reconciliation, and DLT replay is an operator-visible recovery operation.
 - Events are versioned from the beginning, for example `expense.request.submitted.v1`.
-- Every event carries an event ID, request ID, correlation ID, type/version, and timestamp.
+- Business events carry an event ID, request ID, correlation ID, type/version, and event time. Audit events carry their entity/aggregate identifier, actor, correlation ID, type/version, and event time.
 
 ### Decision → AI gRPC resilience
 
@@ -238,36 +199,26 @@ The Kafka listener should persist the received request first and hand classifica
 
 ### Consistency
 
-Expense Service is eventually consistent with Decision Service. An employee may temporarily see `PENDING_DECISION` after submitting a request. Decision Service's allocation and decision transaction is authoritative.
+Expense Service is eventually consistent with Decision Service. An employee may temporarily see `PENDING_DECISION` after submitting a request or `PENDING_FINAL_REVIEW` while the manager reviews the final amount. Decision Service's allocation and decision transaction is authoritative.
 
 ## 8. Security and observability
 
-- API Gateway propagates a correlation ID to REST headers, Kafka headers, and gRPC metadata.
+- Propagate correlation IDs through REST requests, Kafka events, and Decision-to-AI gRPC metadata.
 - Services emit structured logs containing service name, trace ID, correlation ID, request/event ID, and error information.
 - Spring Boot Actuator, Micrometer, Prometheus, and Grafana are recommended for health and metrics.
 - OpenTelemetry tracing should connect the REST request, Kafka publication/consumption, and Decision → AI gRPC call.
-- Authorization must distinguish employees from project managers. **(Undecided yet: role model and identity provider.)**
-- Sensitive employee text should be minimized/redacted in logs and audit records. **(Undecided yet: data-retention policy and AI-data handling policy.)**
+- Service authorization distinguishes employee ownership from project-manager actions. Local identity headers are development scaffolding; a production identity provider/token contract is not included here.
+- Minimize sensitive employee text in logs and audit records; retention and AI data-handling policies remain deployment decisions.
 
-## 9. Logs Service and audit design
+## 9. Audit and operational boundaries
 
-The current proposal sends all action/transition records to Logs Service by gRPC. This is possible only if it is explicitly non-blocking: a Logs Service outage must not prevent an expense request, budget update, or manager decision from completing.
+- Services write business and audit outbox records in their own database transactions and publish asynchronously to Kafka.
+- Audit Service consumes the shared `audit.events.v1` contract; the Audit Service implementation is outside this repository.
+- Outbox delivery is at-least-once. Consumers deduplicate by event ID; operators monitor pending outbox work and dead-letter topics and replay only after inspecting the failure.
 
-The recommended design is:
+## 10. Remaining external boundaries
 
-- Use structured application logs and OpenTelemetry for technical diagnostics.
-- Let an Audit Service consume Kafka business events for durable, replayable business history.
-- Do not make business transactions synchronously dependent on a logging service.
-
-**(Undecided yet: retain the proposed gRPC Logs Service, replace it with Kafka-consuming Audit Service, or use both with clearly separate purposes.)**
-
-## 10. Open decisions
-
-- **(Undecided yet)** Database technology and whether every service has a separate database instance or a separate schema/database on the same local server.
-- **(Undecided yet)** Kafka topic naming, partition keys, retention, and consumer groups.
-- **(Undecided yet)** Event schema format and governance: JSON Schema, Avro/Protobuf, and whether to add a schema registry.
-- **(Undecided yet)** Authentication/authorization implementation and service-to-service trust model.
-- **(Undecided yet)** AI model/provider, data sent to it, confidence threshold, cost limits, and manual fallback.
-- **(Undecided yet)** Allocation lifecycle: final expense versus reservation/confirmation/release lifecycle.
-- **(Undecided yet)** Nginx versus Spring Cloud Gateway, and local Docker Compose topology.
-- **(Undecided yet)** Definition of audit versus technical logging, retention, and access control.
+- Production authentication/authorization provider and the trusted identity-token contract are not supplied here. Local identity headers are not production authentication.
+- AI Service implementation/provider is not included; Decision's gRPC contract and durable retry boundary are implemented independently of that provider.
+- Audit Service implementation, retention, search, and access-control policy are external to these service modules.
+- Kafka topic configuration and JSON contracts are versioned in the service code/docs; schema registry, production retention, and multi-broker deployment policies remain deployment concerns.

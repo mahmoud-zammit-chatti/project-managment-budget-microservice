@@ -1,0 +1,22 @@
+{
+  "eventId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+  "eventType": "expense.allocation.final-amount.approved.v1",
+  "eventVersion": 1,
+  "requestId": "22222222-2222-4222-8222-222222222222",
+  "submissionId": "66666666-6666-4666-8666-666666666666",
+  "allocationId": "55555555-5555-4555-8555-555555555555",
+  "employeeId": "44444444-4444-4444-8444-444444444444",
+  "projectId": "33333333-3333-4333-8333-333333333333",
+  "outcome": "APPROVED",
+  "reasonCode": "FINAL_AMOUNT_APPROVED",
+  "reason": null,
+  "approvedAmount": 100.00,
+  "amountSpent": 30.50,
+  "finalAmount": 30.50,
+  "releasedAmount": 69.50,
+  "allocationStatus": "ACTIVE",
+  "deadline": "2026-02-01T00:00:00Z",
+  "correlationId": "22222222-2222-4222-8222-222222222222",
+  "occurredAt": "2026-01-02T03:04:05Z",
+  "actorId": "77777777-7777-4777-8777-777777777777"
+}

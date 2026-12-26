@@ -1,0 +1,18 @@
+{
+  "eventId": "99999999-9999-4999-8999-999999999999",
+  "requestId": "22222222-2222-4222-8222-222222222222",
+  "projectId": "33333333-3333-4333-8333-333333333333",
+  "allocationId": "55555555-5555-4555-8555-555555555555",
+  "eventType": "expense.allocation.final-amount-submitted.v1",
+  "amount": 30.50,
+  "currency": "USD",
+  "occurredAt": "2026-01-02T03:04:05Z",
+  "actorId": "44444444-4444-4444-8444-444444444444",
+  "employeeId": "44444444-4444-4444-8444-444444444444",
+  "title": "Travel",
+  "reason": "Customer visit",
+  "requestedAmount": 125.50,
+  "correlationId": "22222222-2222-4222-8222-222222222222",
+  "eventVersion": 1,
+  "submissionId": "66666666-6666-4666-8666-666666666666"
+}
