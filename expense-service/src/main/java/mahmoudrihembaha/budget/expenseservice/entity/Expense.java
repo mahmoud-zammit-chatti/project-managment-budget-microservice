@@ -51,6 +51,9 @@ public class Expense {
     @Column(nullable = false, length = 2000)
     private String reason;
 
+    @Column(name = "rejection_reason", columnDefinition = "text")
+    private String rejectionReason;
+
     @NotNull
     @DecimalMin(value = "0", inclusive = false)
     @Digits(integer = 16, fraction = 3)
@@ -137,13 +140,23 @@ public class Expense {
     }
 
     public void recordRejection() {
+        recordRejection(null);
+    }
+
+    public void recordRejection(String reason) {
         if (status == ExpenseStatus.REJECTED) {
+            if (rejectionReason == null && reason != null) rejectionReason = reason;
             return;
         }
         if (status != ExpenseStatus.PENDING_DECISION) {
             throw new ExpenseRuleViolation("The expense cannot be rejected in its current state.");
         }
         status = ExpenseStatus.REJECTED;
+        rejectionReason = reason;
+    }
+
+    public String getRejectionReason() {
+        return rejectionReason;
     }
 
     public void recordExpiration(UUID id) {

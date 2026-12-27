@@ -10,6 +10,8 @@ public record ReviewView(
         UUID employeeId,
         UUID projectId,
         UUID budgetId,
+        String title,
+        String reason,
         BigDecimal requestedAmount,
         String currency,
         UUID suggestedCategoryId,

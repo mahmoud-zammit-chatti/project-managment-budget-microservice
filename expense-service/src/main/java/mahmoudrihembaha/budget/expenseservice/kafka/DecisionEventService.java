@@ -71,7 +71,7 @@ public class DecisionEventService {
                     expense.recordAllocation(event.allocationId(), event.approvedAmount(), event.deadline());
                 }
             }
-            case EXPENSE_REJECTED -> expense.recordRejection();
+            case EXPENSE_REJECTED -> expense.recordRejection(event.reason());
             case ALLOCATION_CREATED -> {
                 requireCurrency(expense.getCurrency(), event.currency());
                 expense.recordAllocation(event.allocationId(), event.approvedAmount(), event.deadline());

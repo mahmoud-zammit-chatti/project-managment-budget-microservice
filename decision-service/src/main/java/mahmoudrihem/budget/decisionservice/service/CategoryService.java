@@ -133,14 +133,6 @@ public class CategoryService {
         String name = normalizeName(request.name());
         validateAmount(request.limitAmount(), category.getBudget().getCurrency());
         ensureNameAvailable(category.getBudget().getId(), name, category.getId());
-        BigDecimal committedAmount = committedAmount(category.getId());
-        if (request.limitAmount().compareTo(committedAmount) < 0) {
-            throw new BudgetException(
-                    BudgetException.Code.CATEGORY_LIMIT_BELOW_COMMITTED,
-                    "Category limit cannot be lower than its current reservations and finalized spending"
-            );
-        }
-
         BigDecimal updatedCategoryTotal = categoryTotal(category.getBudget().getId())
                 .subtract(category.getLimitAmount())
                 .add(request.limitAmount());
@@ -176,14 +168,7 @@ public class CategoryService {
         }
 
         BigDecimal previousLimit = category.getLimitAmount();
-        BigDecimal finalizedSpending = committedAmount(categoryId);
-        if (finalizedSpending.compareTo(previousLimit) > 0) {
-            throw new BudgetException(
-                    BudgetException.Code.CATEGORY_LIMIT_BELOW_COMMITTED,
-                    "Category limit is below its finalized spending"
-            );
-        }
-        category.setLimitAmount(finalizedSpending);
+        category.setLimitAmount(BigDecimal.ZERO);
         category.setArchived(true);
         category.setUpdatedAt(Instant.now());
         categoryRepository.flush();
@@ -193,8 +178,8 @@ public class CategoryService {
                 category,
                 actor,
                 previousLimit,
-                finalizedSpending,
-                Map.of("returnedToUnassigned", previousLimit.subtract(finalizedSpending).toPlainString())
+                category.getLimitAmount(),
+                Map.of("returnedToUnassigned", previousLimit.toPlainString())
         ));
         return toView(category);
     }
@@ -211,7 +196,7 @@ public class CategoryService {
         validateAmount(request.newAvailableAmount(), category.getBudget().getCurrency());
 
         BigDecimal historicalSpending = committedAmount(categoryId);
-        BigDecimal newLimit = historicalSpending.add(request.newAvailableAmount());
+        BigDecimal newLimit = request.newAvailableAmount();
         validateAmount(newLimit, category.getBudget().getCurrency());
         BigDecimal updatedCategoryTotal = categoryTotal(category.getBudget().getId())
                 .subtract(category.getLimitAmount())

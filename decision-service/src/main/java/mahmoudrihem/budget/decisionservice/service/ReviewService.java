@@ -3,6 +3,7 @@ package mahmoudrihem.budget.decisionservice.service;
 import mahmoudrihem.budget.decisionservice.audit.BudgetAuditPublisher;
 import mahmoudrihem.budget.decisionservice.audit.BudgetAuditRecord;
 import mahmoudrihem.budget.decisionservice.domain.Allocation;
+import mahmoudrihem.budget.decisionservice.domain.Budget;
 import mahmoudrihem.budget.decisionservice.domain.AllocationStatus;
 import mahmoudrihem.budget.decisionservice.domain.Category;
 import mahmoudrihem.budget.decisionservice.domain.CurrencyPrecision;
@@ -11,6 +12,7 @@ import mahmoudrihem.budget.decisionservice.domain.ReviewType;
 import mahmoudrihem.budget.decisionservice.expense.ExpenseDecisionOutboxPublisher;
 import mahmoudrihem.budget.decisionservice.expense.ExpenseAllocationOutboxPublisher;
 import mahmoudrihem.budget.decisionservice.repository.AllocationRepository;
+import mahmoudrihem.budget.decisionservice.repository.BudgetRepository;
 import mahmoudrihem.budget.decisionservice.repository.CategoryRepository;
 import mahmoudrihem.budget.decisionservice.repository.ReviewRepository;
 import mahmoudrihem.budget.decisionservice.service.dto.ApproveReviewRequest;
@@ -33,6 +35,7 @@ import java.util.UUID;
 @Service
 public class ReviewService {
     private final ReviewRepository reviewRepository;
+    private final BudgetRepository budgetRepository;
     private final CategoryRepository categoryRepository;
     private final AllocationRepository allocationRepository;
     private final ExpenseDecisionOutboxPublisher decisionOutboxPublisher;
@@ -41,6 +44,7 @@ public class ReviewService {
 
     public ReviewService(
             ReviewRepository reviewRepository,
+            BudgetRepository budgetRepository,
             CategoryRepository categoryRepository,
             AllocationRepository allocationRepository,
             ExpenseDecisionOutboxPublisher decisionOutboxPublisher,
@@ -48,6 +52,7 @@ public class ReviewService {
             BudgetAuditPublisher auditPublisher
     ) {
         this.reviewRepository = reviewRepository;
+        this.budgetRepository = budgetRepository;
         this.categoryRepository = categoryRepository;
         this.allocationRepository = allocationRepository;
         this.decisionOutboxPublisher = decisionOutboxPublisher;
@@ -124,7 +129,15 @@ public class ReviewService {
         }
 
         Instant now = Instant.now();
+        Budget budget = budgetRepository.lockById(allocation.getCategory().getBudget().getId())
+                .orElseThrow(() -> new BudgetException(BudgetException.Code.NOT_FOUND, "Budget not found for allocation"));
+        Category category = categoryRepository.lockById(allocation.getCategory().getId())
+                .orElseThrow(() -> new BudgetException(BudgetException.Code.CATEGORY_NOT_FOUND, "Allocation category was not found"));
         BigDecimal releasedAmount = allocation.getApprovedAmount().subtract(review.getRequestedAmount());
+        category.setLimitAmount(category.getLimitAmount().add(releasedAmount));
+        category.setUpdatedAt(now);
+        budget.setTotalAmount(budget.getTotalAmount().add(releasedAmount));
+        budget.setUpdatedAt(now);
         allocation.setFinalSpentAmount(review.getRequestedAmount());
         allocation.setAmountSpent(review.getRequestedAmount());
         allocation.setCompletedAt(now);
@@ -202,6 +215,8 @@ public class ReviewService {
             throw invalidRequest("Allocation deadline must be later than approval time");
         }
 
+        Budget budget = budgetRepository.lockById(review.getBudget().getId())
+                .orElseThrow(() -> new BudgetException(BudgetException.Code.NOT_FOUND, "Budget not found for review"));
         Category category = categoryRepository.lockById(request.categoryId())
                 .orElseThrow(() -> new BudgetException(BudgetException.Code.CATEGORY_NOT_FOUND,
                         "Category not found: " + request.categoryId()));
@@ -218,15 +233,16 @@ public class ReviewService {
                     "Requested amount does not use the budget currency's precision");
         }
 
-        BigDecimal committed = allocationRepository.sumCommittedAmountByCategoryId(category.getId());
-        if (committed == null) {
-            committed = BigDecimal.ZERO;
-        }
-        BigDecimal available = category.getLimitAmount().subtract(committed);
+        BigDecimal available = category.getLimitAmount().min(budget.getTotalAmount());
         if (available.compareTo(review.getRequestedAmount()) < 0) {
             throw new BudgetException(BudgetException.Code.CATEGORY_CAPACITY_INSUFFICIENT,
                     "The selected category does not have enough available capacity; the review remains pending");
         }
+
+        category.setLimitAmount(category.getLimitAmount().subtract(review.getRequestedAmount()));
+        category.setUpdatedAt(now);
+        budget.setTotalAmount(budget.getTotalAmount().subtract(review.getRequestedAmount()));
+        budget.setUpdatedAt(now);
 
         Allocation allocation = new Allocation();
         allocation.setId(UUID.randomUUID());
@@ -383,7 +399,8 @@ public class ReviewService {
         Category suggestedCategory = review.getSuggestedCategory();
         return new ReviewView(
                 review.getId(), review.getOriginalRequestId(), review.getEmployeeId(), review.getProjectId(),
-                review.getBudget().getId(), review.getRequestedAmount(), review.getBudget().getCurrency(),
+                review.getBudget().getId(), review.getTitle(), review.getReason(),
+                review.getRequestedAmount(), review.getBudget().getCurrency(),
                 suggestedCategory == null ? null : suggestedCategory.getId(),
                 suggestedCategory == null ? null : suggestedCategory.getName(), review.getSuggestionConfidence(),
                 review.getSuggestionModelVersion(), review.getSuggestionExplanation(), review.getCreatedAt()

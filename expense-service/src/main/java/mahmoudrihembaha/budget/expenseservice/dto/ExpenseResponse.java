@@ -11,7 +11,7 @@ public record ExpenseResponse(
     UUID requestId, UUID projectId, String employeeId, String title, String reason,
     BigDecimal requestedAmount, String currency, UUID allocationId,
     BigDecimal allocatedAmount, BigDecimal spentAmount, BigDecimal finalAmount, UUID finalSubmissionId,
-    Instant allocationDeadline, ExpenseStatus status, Instant createdAt,
+    Instant allocationDeadline, ExpenseStatus status, String rejectionReason, Instant createdAt,
     Instant updatedAt, Long version
 ) {
     public static ExpenseResponse from(Expense expense) {
@@ -19,7 +19,7 @@ public record ExpenseResponse(
             expense.getRequestId(), expense.getProjectId(), expense.getEmployeeId(), expense.getTitle(), expense.getReason(),
             expense.getRequestedAmount(), expense.getCurrency(), expense.getAllocationId(),
             expense.getAllocatedAmount(), expense.getSpentAmount(), expense.getFinalAmount(), expense.getFinalSubmissionId(),
-            expense.getAllocationDeadline(), expense.getStatus(), expense.getCreatedAt(),
+            expense.getAllocationDeadline(), expense.getStatus(), expense.getRejectionReason(), expense.getCreatedAt(),
             expense.getUpdatedAt(), expense.getVersion()
         );
     }
