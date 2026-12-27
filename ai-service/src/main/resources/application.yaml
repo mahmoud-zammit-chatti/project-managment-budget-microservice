@@ -1,0 +1,19 @@
+spring:
+  config:
+    import: "optional:file:../.env[.properties]"
+  application:
+    name: ai-service
+server:
+  address: ${AI_HTTP_HOST:127.0.0.1}
+  port: ${AI_HTTP_PORT:8084}
+ai:
+  grpc:
+    host: ${AI_GRPC_HOST:127.0.0.1}
+    port: ${AI_GRPC_PORT:6566}
+  manual-http:
+    enabled: ${AI_MANUAL_HTTP_ENABLED:true}
+  provider:
+    base-url: ${AI_API_BASE_URL:https://api.groq.com/openai/v1}
+    api-key: ${AI_API_KEY:}
+    model: ${AI_MODEL:openai/gpt-oss-120b}
+    timeout-seconds: ${AI_PROVIDER_TIMEOUT_SECONDS:12}

@@ -24,7 +24,9 @@ docker compose ps
 
 Kafka is a local plaintext broker; do not expose it to untrusted networks. PostgreSQL initialization credentials apply only when the corresponding volume is empty. Changing `.env` does not change credentials already stored in an existing database volume.
 
-The root `.env` is used by Compose. Spring Boot does not load `.env` files automatically: configure the variables from the relevant service example in your shell or IDE. `expense-service/run-local.ps1` is a PowerShell helper that reads the root Expense password and optional `expense-service/.env` overrides. The Decision Service example is `decision-service/.env.example`.
+The root `.env` is used by Compose. Decision and AI Service import it when their working directories are `decision-service` and `ai-service` respectively. Shell environment variables take precedence. `expense-service/run-local.ps1` reads the root Expense password and optional `expense-service/.env` overrides. The Decision Service example is `decision-service/.env.example`.
+
+AI Service is a Java 21 Spring Boot application. Run `AiServiceApplication` with `ai-service` as the working directory, or run `./mvnw spring-boot:run` from that directory. See [ai-service/README.md](ai-service/README.md) for the gRPC contract and manual test API.
 
 To inspect Compose without starting containers, run `docker compose --env-file .env.example config`.
 
