@@ -76,9 +76,9 @@ public class CategoryRecommendationService {
     }
 
     private void validate(CategoryRecommendationRequest request) {
-        requireUuid(request.getRequestId());
-        requireUuid(request.getProjectId());
-        requireUuid(request.getBudgetId());
+        requireUuid(request.getRequestId(), "requestId");
+        requireUuid(request.getProjectId(), "projectId");
+        requireUuid(request.getBudgetId(), "budgetId");
         if (request.getTitle().isBlank() || request.getReason().isBlank()
                 || request.getIdempotencyKey().isBlank() || request.getTitle().length() > 200
                 || request.getReason().length() > 2000 || request.getCategoriesCount() == 0
@@ -86,14 +86,16 @@ public class CategoryRecommendationService {
             throw new IllegalArgumentException("Invalid title, reason, key or category list");
         }
         var ids = new HashSet<UUID>();
-        for (var category : request.getCategoriesList()) {
-            if (!ids.add(requireUuid(category.getCategoryId())) || category.getName().isBlank()) {
+        for (int i = 0; i < request.getCategoriesCount(); i++) {
+            var category = request.getCategories(i);
+            if (!ids.add(requireUuid(category.getCategoryId(), "categories[" + i + "].categoryId"))
+                    || category.getName().isBlank()) {
                 throw new IllegalArgumentException("Categories must have distinct IDs and names");
             }
         }
     }
 
-    private UUID requireUuid(String value) {
+    private UUID requireUuid(String value, String field) {
         try {
             UUID id = UUID.fromString(value);
             if (!id.toString().equalsIgnoreCase(value)) {
@@ -101,7 +103,8 @@ public class CategoryRecommendationService {
             }
             return id;
         } catch (IllegalArgumentException exception) {
-            throw new IllegalArgumentException("Request, project, budget and category IDs must be UUIDs");
+            throw new IllegalArgumentException(field + " must be a UUID; "
+                    + (value.isBlank() ? "field was empty" : "expected 8-4-4-4-12 hexadecimal characters"));
         }
     }
 }

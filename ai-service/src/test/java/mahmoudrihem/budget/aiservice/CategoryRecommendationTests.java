@@ -55,6 +55,17 @@ class CategoryRecommendationTests {
     }
 
     @Test
+    void identifiesMissingUuidFields() {
+        var service = new CategoryRecommendationService(request -> response());
+        assertThatThrownBy(() -> service.recommend(request().toBuilder().clearProjectId().build()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("projectId")
+                .hasMessageContaining("empty");
+        assertThatThrownBy(() -> service.recommend(request().toBuilder()
+                .setCategories(0, CandidateCategory.newBuilder().setName("Formation").build()).build()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("categories[0].categoryId");
+    }
+
+    @Test
     void servesDecisionGrpcContract() throws Exception {
         var service = new CategoryRecommendationService(request -> response());
         var server = ServerBuilder.forPort(0).addService(new AiGrpcService(service)).build().start();
