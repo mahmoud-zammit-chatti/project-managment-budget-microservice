@@ -3,8 +3,8 @@ spring:
     name: expense-service
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5433/expense_service}
-    username: ${DB_USERNAME:expense_service_user}
-    password: ${DB_PASSWORD}
+    username: ${EXPENSE_DB_USERNAME}
+    password: ${EXPENSE_DB_PASSWORD}
   jpa:
     open-in-view: false
     hibernate:
