@@ -44,6 +44,10 @@ public class Review {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private ReviewType type;
+    @Column(name = "title", length = 200)
+    private String title;
+    @Column(name = "reason", columnDefinition = "text")
+    private String reason;
     @Column(name = "requested_amount", nullable = false, precision = 19, scale = 4)
     private BigDecimal requestedAmount;
     private Instant deadline;

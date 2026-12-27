@@ -3,6 +3,7 @@ package mahmoudrihem.budget.decisionservice.service;
 import mahmoudrihem.budget.decisionservice.audit.BudgetAuditPublisher;
 import mahmoudrihem.budget.decisionservice.audit.BudgetAuditRecord;
 import mahmoudrihem.budget.decisionservice.domain.Allocation;
+import mahmoudrihem.budget.decisionservice.domain.Budget;
 import mahmoudrihem.budget.decisionservice.domain.AllocationStatus;
 import mahmoudrihem.budget.decisionservice.domain.Category;
 import mahmoudrihem.budget.decisionservice.domain.CurrencyPrecision;
@@ -10,6 +11,7 @@ import mahmoudrihem.budget.decisionservice.domain.Review;
 import mahmoudrihem.budget.decisionservice.domain.ReviewType;
 import mahmoudrihem.budget.decisionservice.expense.ExpenseAllocationOutboxPublisher;
 import mahmoudrihem.budget.decisionservice.repository.AllocationRepository;
+import mahmoudrihem.budget.decisionservice.repository.BudgetRepository;
 import mahmoudrihem.budget.decisionservice.repository.CategoryRepository;
 import mahmoudrihem.budget.decisionservice.repository.ReviewRepository;
 import mahmoudrihem.budget.decisionservice.service.dto.AdditionalFundingDecisionView;
@@ -32,6 +34,7 @@ public class AdditionalFundingReviewService {
     private final ReviewRepository reviewRepository;
     private final AllocationRepository allocationRepository;
     private final CategoryRepository categoryRepository;
+    private final BudgetRepository budgetRepository;
     private final AllocationDeadlineService deadlineService;
     private final ExpenseAllocationOutboxPublisher expenseOutboxPublisher;
     private final BudgetAuditPublisher auditPublisher;
@@ -40,6 +43,7 @@ public class AdditionalFundingReviewService {
             ReviewRepository reviewRepository,
             AllocationRepository allocationRepository,
             CategoryRepository categoryRepository,
+            BudgetRepository budgetRepository,
             AllocationDeadlineService deadlineService,
             ExpenseAllocationOutboxPublisher expenseOutboxPublisher,
             BudgetAuditPublisher auditPublisher
@@ -47,6 +51,7 @@ public class AdditionalFundingReviewService {
         this.reviewRepository = reviewRepository;
         this.allocationRepository = allocationRepository;
         this.categoryRepository = categoryRepository;
+        this.budgetRepository = budgetRepository;
         this.deadlineService = deadlineService;
         this.expenseOutboxPublisher = expenseOutboxPublisher;
         this.auditPublisher = auditPublisher;
@@ -102,6 +107,8 @@ public class AdditionalFundingReviewService {
                     "Requested increase does not use the budget currency's precision");
         }
 
+        Budget budget = budgetRepository.lockById(allocation.getCategory().getBudget().getId())
+                .orElseThrow(() -> new BudgetException(BudgetException.Code.NOT_FOUND, "Budget not found for allocation"));
         Category category = categoryRepository.lockById(allocation.getCategory().getId())
                 .orElseThrow(() -> new BudgetException(BudgetException.Code.CATEGORY_NOT_FOUND,
                         "Allocation category was not found"));
@@ -109,11 +116,7 @@ public class AdditionalFundingReviewService {
             throw new BudgetException(BudgetException.Code.CATEGORY_ARCHIVED,
                     "An archived category cannot receive additional funding");
         }
-        BigDecimal committed = allocationRepository.sumCommittedAmountByCategoryId(category.getId());
-        if (committed == null) {
-            committed = BigDecimal.ZERO;
-        }
-        BigDecimal available = category.getLimitAmount().subtract(committed);
+        BigDecimal available = category.getLimitAmount().min(budget.getTotalAmount());
         if (available.compareTo(review.getRequestedAmount()) < 0) {
             throw new BudgetException(BudgetException.Code.CATEGORY_CAPACITY_INSUFFICIENT,
                     "The category does not have enough available capacity; the funding review remains pending");
@@ -133,6 +136,10 @@ public class AdditionalFundingReviewService {
         if (finalReview != null || allocation.getFinalSubmissionNotBefore() != null) {
             allocation.setFinalSubmissionNotBefore(request.deadline());
         }
+        category.setLimitAmount(category.getLimitAmount().subtract(review.getRequestedAmount()));
+        category.setUpdatedAt(now);
+        budget.setTotalAmount(budget.getTotalAmount().subtract(review.getRequestedAmount()));
+        budget.setUpdatedAt(now);
         allocation.setApprovedAmount(newAmount);
         allocation.setDeadline(request.deadline());
         allocation.setStatus(AllocationStatus.ACTIVE);

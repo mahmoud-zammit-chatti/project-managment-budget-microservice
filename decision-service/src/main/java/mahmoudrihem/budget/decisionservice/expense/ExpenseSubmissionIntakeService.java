@@ -139,6 +139,8 @@ public class ExpenseSubmissionIntakeService {
         review.setProjectId(event.projectId());
         review.setEmployeeId(event.employeeId());
         review.setBudget(budget);
+        review.setTitle(event.title());
+        review.setReason(event.reason());
         review.setType(ReviewType.INITIAL_SUBMISSION);
         review.setRequestedAmount(event.amount());
         review.setCreatedAt(now);

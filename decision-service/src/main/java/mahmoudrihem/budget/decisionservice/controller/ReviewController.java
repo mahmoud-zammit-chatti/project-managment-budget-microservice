@@ -42,7 +42,7 @@ public class ReviewController {
     }
 
     @GetMapping
-    @Operation(summary = "List pending expense reviews", description = "Lists only pending initial requests in the caller's assigned projects. Expense title and reason remain in Expense Service.")
+    @Operation(summary = "List pending expense reviews", description = "Lists pending initial requests in the caller's assigned projects, including each request title and employee-provided reason.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Pending reviews returned", content = @Content(array = @ArraySchema(schema = @Schema(implementation = ReviewView.class)))),
             @ApiResponse(responseCode = "403", description = "Caller is not a project-assigned manager or administrator")
@@ -55,7 +55,7 @@ public class ReviewController {
     }
 
     @GetMapping("/{reviewId}")
-    @Operation(summary = "Get a pending expense review", description = "Returns request IDs, amount, budget currency, and optional AI recommendation; the manager makes the decision.")
+    @Operation(summary = "Get a pending expense review", description = "Returns request title and employee-provided reason, IDs, amount, budget currency, and optional AI recommendation.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Review returned", content = @Content(schema = @Schema(implementation = ReviewView.class))),
             @ApiResponse(responseCode = "403", description = "Caller is not assigned to the review's project"),
