@@ -1,11 +1,27 @@
 name: budget
 
 services:
+  audit-service-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${AUDIT_DB_USERNAME}
+      POSTGRES_PASSWORD: ${AUDIT_DB_PASSWORD}
+      POSTGRES_DB: audit_service_db
+    ports:
+      - "127.0.0.1:${AUDIT_DB_HOST_PORT:-5435}:5432"
+    volumes:
+      - audit_service_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d audit_service_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   expense-service-db:
     image: postgres:17
     environment:
-      POSTGRES_USER: expense_service_user
-      POSTGRES_PASSWORD: ${EXPENSE_DB_PASSWORD:?Set EXPENSE_DB_PASSWORD in the root .env file}
+      POSTGRES_USER: ${EXPENSE_DB_USERNAME}
+      POSTGRES_PASSWORD: ${EXPENSE_DB_PASSWORD}
       POSTGRES_DB: expense_service
     ports:
       - "127.0.0.1:5433:5432"
@@ -73,6 +89,7 @@ services:
     volumes:
       - kafka_data:/data
 volumes:
+  audit_service_db_data:
   expense_service_db_data:
   decision_service_db_data:
   kafka_data:

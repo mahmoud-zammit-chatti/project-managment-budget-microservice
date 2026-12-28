@@ -1,0 +1,33 @@
+spring:
+  config:
+    import: "optional:file:../.env[.properties]"
+  application:
+    name: audit-service
+  datasource:
+    url: ${AUDIT_DB_URL:jdbc:postgresql://localhost:${AUDIT_DB_HOST_PORT:5435}/audit_service_db}
+    username: ${AUDIT_DB_USERNAME}
+    password: ${AUDIT_DB_PASSWORD}
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: ${AUDIT_KAFKA_CONSUMER_GROUP:audit-service}
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: record
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+server:
+  port: ${SERVER_PORT:8085}
+audit:
+  kafka:
+    topic: ${AUDIT_KAFKA_TOPIC:audit.events.v1}
+    dead-letter-topic: ${AUDIT_KAFKA_DLT_TOPIC:audit.events.v1.dlq}
+    retries: ${AUDIT_KAFKA_RETRIES:2}
+    retry-delay-ms: ${AUDIT_KAFKA_RETRY_DELAY_MS:1000}

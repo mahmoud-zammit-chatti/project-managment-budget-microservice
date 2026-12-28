@@ -1,6 +1,6 @@
 # Budget Decision Platform Architecture
 
-**Status:** Agreed integration design. Production authentication and external Audit/AI implementations remain outside this repository.
+**Status:** Agreed integration design. Production authentication and the external AI provider remain outside this repository.
 
 ## 1. Purpose
 
@@ -213,12 +213,12 @@ Expense Service is eventually consistent with Decision Service. An employee may 
 ## 9. Audit and operational boundaries
 
 - Services write business and audit outbox records in their own database transactions and publish asynchronously to Kafka.
-- Audit Service consumes the shared `audit.events.v1` contract; the Audit Service implementation is outside this repository.
+- Audit Service consumes the shared `audit.events.v1` contract and stores events in its own PostgreSQL database.
 - Outbox delivery is at-least-once. Consumers deduplicate by event ID; operators monitor pending outbox work and dead-letter topics and replay only after inspecting the failure.
 
 ## 10. Remaining external boundaries
 
 - Production authentication/authorization provider and the trusted identity-token contract are not supplied here. Local identity headers are not production authentication.
 - AI Service implementation/provider is not included; Decision's gRPC contract and durable retry boundary are implemented independently of that provider.
-- Audit Service implementation, retention, search, and access-control policy are external to these service modules.
+- Audit retention and production access-control policy remain deployment decisions.
 - Kafka topic configuration and JSON contracts are versioned in the service code/docs; schema registry, production retention, and multi-broker deployment policies remain deployment concerns.

@@ -6,7 +6,7 @@ Employees use Expense Service for requests and spending submissions; managers us
 
 ## Local infrastructure
 
-Docker Compose starts infrastructure only: separate PostgreSQL databases for Expense and Decision and one Kafka broker. It does not start the application services.
+Docker Compose starts infrastructure only: separate PostgreSQL databases for Expense, Decision and Audit and one Kafka broker. It does not start the application services.
 
 1. Copy `.env.example` to `.env` and set distinct local values for `EXPENSE_DB_PASSWORD` and `DECISION_DB_PASSWORD`.
 2. Start and check the infrastructure:
@@ -20,6 +20,7 @@ docker compose ps
 |---|---|---|
 | Expense PostgreSQL | `localhost:5433` | `expense_service` / `expense_service_user` |
 | Decision PostgreSQL | `localhost:5434` | `decision_service_db` / `DECISION_DB_USERNAME` |
+| Audit PostgreSQL | `localhost:5435` | `audit_service_db` / `AUDIT_DB_USERNAME` |
 | Kafka | `localhost:9092` | Compose clients use `kafka:19092` |
 
 Kafka is a local plaintext broker; do not expose it to untrusted networks. PostgreSQL initialization credentials apply only when the corresponding volume is empty. Changing `.env` does not change credentials already stored in an existing database volume.
@@ -27,6 +28,8 @@ Kafka is a local plaintext broker; do not expose it to untrusted networks. Postg
 The root `.env` is used by Compose. Decision and AI Service import it when their working directories are `decision-service` and `ai-service` respectively. Shell environment variables take precedence. `expense-service/run-local.ps1` reads the root Expense password and optional `expense-service/.env` overrides. The Decision Service example is `decision-service/.env.example`.
 
 AI Service is a Java 21 Spring Boot application. Run `AiServiceApplication` with `ai-service` as the working directory, or run `./mvnw spring-boot:run` from that directory. See [ai-service/README.md](ai-service/README.md) for the gRPC contract and manual test API.
+
+Audit Service consumes business audit events from Kafka and stores them in its own PostgreSQL database on port 5435. Configure `AUDIT_DB_USERNAME` and `AUDIT_DB_PASSWORD` in the root `.env`. See [audit-service/README.md](audit-service/README.md) for startup and query examples.
 
 To inspect Compose without starting containers, run `docker compose --env-file .env.example config`.
 
