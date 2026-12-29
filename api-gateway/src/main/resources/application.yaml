@@ -1,3 +1,19 @@
 spring:
   application:
     name: api-gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: expense-service
+              uri: ${EXPENSE_SERVICE_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/expenses,/api/expenses/**
+            - id: decision-service
+              uri: ${DECISION_SERVICE_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/v1/budgets,/api/v1/budgets/**,/api/v1/projects/*/budget,/api/v1/categories/**,/api/v1/reviews,/api/v1/reviews/**
+
+server:
+  port: 8080
