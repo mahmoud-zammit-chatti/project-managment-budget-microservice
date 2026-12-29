@@ -2,6 +2,8 @@
 
 ## Architecture
 
+See the [API Gateway guide](api-gateway/README.md) for gateway routes and local startup.
+
 Employees use Expense Service for requests and spending submissions; managers use Decision Service directly for budgets and reviews. Each service owns its database. Kafka carries versioned business events between the services and audit events to Audit Service. Decision Service requests advisory classification from the separately hosted AI service over gRPC. See [ARCHITECTURE.md](ARCHITECTURE.md) and [Expense Kafka contracts](expense-service/docs/kafka-events.md).
 
 ## Local infrastructure
