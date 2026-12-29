@@ -2,9 +2,12 @@ package mahmoudrihem.budget.aiservice.service;
 
 import mahmoudrihem.budget.ai.v1.CategoryRecommendationRequest;
 import mahmoudrihem.budget.ai.v1.CategoryRecommendationResponse;
+import mahmoudrihem.budget.aiservice.entity.CategoryClassificationEntity;
+import mahmoudrihem.budget.aiservice.repository.CategoryClassificationRepository;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -15,10 +18,12 @@ import java.util.concurrent.CompletionException;
 @Service
 public class CategoryRecommendationService {
     private final CategoryProvider provider;
+    private final CategoryClassificationRepository classifications;
     private final Map<String, Entry> entries = new LinkedHashMap<>();
 
-    public CategoryRecommendationService(CategoryProvider provider) {
+    public CategoryRecommendationService(CategoryProvider provider, CategoryClassificationRepository classifications) {
         this.provider = provider;
+        this.classifications = classifications;
     }
 
     private record Entry(CategoryRecommendationRequest request,
@@ -26,6 +31,14 @@ public class CategoryRecommendationService {
 
     public CategoryRecommendationResponse recommend(CategoryRecommendationRequest request) {
         validate(request);
+        var stored = classifications.findByIdempotencyKey(request.getIdempotencyKey());
+        if (stored.isPresent()) {
+            var classification = stored.get();
+            if (!Arrays.equals(classification.getRequestPayload(), request.toByteArray())) {
+                throw new IllegalArgumentException("Idempotency key was used for a different request");
+            }
+            return responseFrom(classification);
+        }
         Entry entry;
         boolean owner = false;
         synchronized (entries) {
@@ -57,6 +70,11 @@ public class CategoryRecommendationService {
                         || response.getModelVersion().isBlank() || response.getExplanation().isBlank()) {
                     throw new IllegalStateException("Model returned an invalid recommendation");
                 }
+                classifications.save(new CategoryClassificationEntity(
+                        UUID.fromString(request.getRequestId()), UUID.fromString(request.getProjectId()),
+                        UUID.fromString(request.getBudgetId()), request.getIdempotencyKey(), request.getTitle(),
+                        request.getReason(), request.toByteArray(), UUID.fromString(response.getCategoryId()),
+                        response.getConfidence(), response.getModelVersion(), response.getExplanation(), Instant.now()));
                 entry.result().complete(response);
             } catch (RuntimeException exception) {
                 entry.result().completeExceptionally(exception);
@@ -73,6 +91,15 @@ public class CategoryRecommendationService {
             }
             throw exception;
         }
+    }
+
+    private CategoryRecommendationResponse responseFrom(CategoryClassificationEntity classification) {
+        return CategoryRecommendationResponse.newBuilder()
+                .setCategoryId(classification.getCategoryId().toString())
+                .setConfidence(classification.getConfidence())
+                .setModelVersion(classification.getModelVersion())
+                .setExplanation(classification.getExplanation())
+                .build();
     }
 
     private void validate(CategoryRecommendationRequest request) {

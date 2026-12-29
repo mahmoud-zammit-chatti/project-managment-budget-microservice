@@ -3,6 +3,15 @@ spring:
     import: "optional:file:../.env[.properties]"
   application:
     name: ai-service
+  datasource:
+    url: ${AI_DB_URL:jdbc:postgresql://localhost:${AI_DB_HOST_PORT:5436}/ai_service_db}
+    username: ${AI_DB_USERNAME}
+    password: ${AI_DB_PASSWORD}
+  flyway:
+    enabled: true
+  jpa:
+    hibernate:
+      ddl-auto: validate
 server:
   address: ${AI_HTTP_HOST:127.0.0.1}
   port: ${AI_HTTP_PORT:8084}

@@ -1,15 +1,15 @@
 package mahmoudrihem.budget.auditservice.repository;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.TypedQuery;
 import mahmoudrihem.budget.auditservice.dto.AuditEvent;
 import mahmoudrihem.budget.auditservice.dto.StoredAuditEvent;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
+import mahmoudrihem.budget.auditservice.entity.AuditEventEntity;
 import org.springframework.stereotype.Repository;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
 
-import java.sql.Timestamp;
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -17,56 +17,76 @@ import java.util.UUID;
 
 @Repository
 public class AuditRepository {
-    private final JdbcTemplate jdbc;
+    private final EntityManager entityManager;
     private final ObjectMapper mapper;
     private static final TypeReference<Map<String, String>> DETAILS = new TypeReference<>() {};
 
-    public AuditRepository(JdbcTemplate jdbc, ObjectMapper mapper) {
-        this.jdbc = jdbc;
+    public AuditRepository(EntityManager entityManager, ObjectMapper mapper) {
+        this.entityManager = entityManager;
         this.mapper = mapper;
     }
 
     public boolean insertIfAbsent(AuditEvent event) {
         String details = mapper.writeValueAsString(event.details() == null ? Map.of() : event.details());
-        return jdbc.update("""
+        return entityManager.createNativeQuery("""
                 INSERT INTO audit_events
                 (event_id, event_type, event_version, entity_type, entity_id, action, project_id,
                  actor_id, actor_role, occurred_at, correlation_id, details)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb))
+                VALUES (:eventId, :eventType, :eventVersion, :entityType, :entityId, :action, :projectId,
+                        :actorId, :actorRole, :occurredAt, :correlationId, CAST(:details AS jsonb))
                 ON CONFLICT (event_id) DO NOTHING
-                """, event.eventId(), event.eventType(), event.eventVersion(), event.entityType(),
-                event.entityId(), event.action(), event.projectId(), event.actorId(), event.actorRole(),
-                Timestamp.from(event.occurredAt()), event.correlationId(), details) == 1;
+                """)
+                .setParameter("eventId", event.eventId())
+                .setParameter("eventType", event.eventType())
+                .setParameter("eventVersion", event.eventVersion())
+                .setParameter("entityType", event.entityType())
+                .setParameter("entityId", event.entityId())
+                .setParameter("action", event.action())
+                .setParameter("projectId", event.projectId())
+                .setParameter("actorId", event.actorId())
+                .setParameter("actorRole", event.actorRole())
+                .setParameter("occurredAt", event.occurredAt())
+                .setParameter("correlationId", event.correlationId())
+                .setParameter("details", details)
+                .executeUpdate() == 1;
     }
 
-    private final RowMapper<StoredAuditEvent> rowMapper = this::mapRow;
-
-    private StoredAuditEvent mapRow(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
+    private StoredAuditEvent toStored(AuditEventEntity entity) {
         AuditEvent event = new AuditEvent(
-                rs.getObject("event_id", UUID.class), rs.getString("event_type"), rs.getInt("event_version"),
-                rs.getString("entity_type"), rs.getString("entity_id"), rs.getString("action"),
-                rs.getObject("project_id", UUID.class), rs.getObject("actor_id", UUID.class),
-                rs.getString("actor_role"), rs.getTimestamp("occurred_at").toInstant(),
-                rs.getObject("correlation_id", UUID.class), mapper.readValue(rs.getString("details"), DETAILS));
-        return new StoredAuditEvent(event, rs.getTimestamp("received_at").toInstant());
+                entity.getEventId(), entity.getEventType(), entity.getEventVersion(), entity.getEntityType(),
+                entity.getEntityId(), entity.getAction(), entity.getProjectId(), entity.getActorId(),
+                entity.getActorRole(), entity.getOccurredAt(), entity.getCorrelationId(),
+                mapper.convertValue(entity.getDetails(), DETAILS));
+        return new StoredAuditEvent(event, entity.getReceivedAt());
     }
 
     public Optional<StoredAuditEvent> find(UUID id) {
-        return jdbc.query("SELECT * FROM audit_events WHERE event_id = ?", rowMapper, id)
-                .stream().findFirst();
+        return Optional.ofNullable(entityManager.find(AuditEventEntity.class, id)).map(this::toStored);
     }
 
     public List<StoredAuditEvent> search(UUID projectId, UUID correlationId, String entityType,
                                           String entityId, int limit, int offset) {
-        StringBuilder sql = new StringBuilder("SELECT * FROM audit_events WHERE 1=1");
-        List<Object> args = new ArrayList<>();
-        if (projectId != null) { sql.append(" AND project_id = ?"); args.add(projectId); }
-        if (correlationId != null) { sql.append(" AND correlation_id = ?"); args.add(correlationId); }
-        if (entityType != null) { sql.append(" AND entity_type = ?"); args.add(entityType); }
-        if (entityId != null) { sql.append(" AND entity_id = ?"); args.add(entityId); }
-        sql.append(" ORDER BY occurred_at DESC, event_id LIMIT ? OFFSET ?");
-        args.add(limit);
-        args.add(offset);
-        return jdbc.query(sql.toString(), rowMapper, args.toArray());
+        StringBuilder jpql = new StringBuilder("SELECT e FROM AuditEventEntity e WHERE 1 = 1");
+        Map<String, Object> parameters = new HashMap<>();
+        if (projectId != null) {
+            jpql.append(" AND e.projectId = :projectId");
+            parameters.put("projectId", projectId);
+        }
+        if (correlationId != null) {
+            jpql.append(" AND e.correlationId = :correlationId");
+            parameters.put("correlationId", correlationId);
+        }
+        if (entityType != null) {
+            jpql.append(" AND e.entityType = :entityType");
+            parameters.put("entityType", entityType);
+        }
+        if (entityId != null) {
+            jpql.append(" AND e.entityId = :entityId");
+            parameters.put("entityId", entityId);
+        }
+        jpql.append(" ORDER BY e.occurredAt DESC, e.eventId");
+        TypedQuery<AuditEventEntity> query = entityManager.createQuery(jpql.toString(), AuditEventEntity.class);
+        parameters.forEach(query::setParameter);
+        return query.setFirstResult(offset).setMaxResults(limit).getResultList().stream().map(this::toStored).toList();
     }
 }

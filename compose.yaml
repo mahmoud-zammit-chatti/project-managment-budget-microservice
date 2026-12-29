@@ -17,6 +17,22 @@ services:
       timeout: 3s
       retries: 10
 
+  ai-service-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ${AI_DB_USERNAME:?Set AI_DB_USERNAME in the root .env file}
+      POSTGRES_PASSWORD: ${AI_DB_PASSWORD:?Set AI_DB_PASSWORD in the root .env file}
+      POSTGRES_DB: ai_service_db
+    ports:
+      - "127.0.0.1:${AI_DB_HOST_PORT:-5436}:5432"
+    volumes:
+      - ai_service_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d ai_service_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   expense-service-db:
     image: postgres:17
     environment:
@@ -90,6 +106,7 @@ services:
       - kafka_data:/data
 volumes:
   audit_service_db_data:
+  ai_service_db_data:
   expense_service_db_data:
   decision_service_db_data:
   kafka_data:
